@@ -48,13 +48,34 @@ button{cursor:pointer}
 .tot div:nth-child(odd){font-weight:600;border-right:1px solid var(--line)}
 .tot div:nth-child(even){text-align:right}
 .tot div:nth-last-child(-n+2){border-bottom:0}
+.mbtn{flex:1;border:0;background:transparent;color:#1f1f1f;border-radius:10px;padding:2px 0;cursor:pointer}
+.mbtn:hover{background:rgba(0,0,0,.06)}
+.mbtn h1 small::after{content:" ▾";font-size:12px}
+.mp{position:absolute;left:0;right:0;top:calc(100% + 6px);background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:12px;z-index:8}
+.mp .yh{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.mp .yh b{flex:1;text-align:center;font-size:18px}
+.mp .yh button{width:44px;height:40px;border-radius:10px;border:1px solid var(--line);background:transparent;font-size:20px}
+.mp .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.mp .grid button{height:48px;border-radius:10px;border:1px solid transparent;background:var(--card);font-size:15px;position:relative}
+.mp .grid button.has::after{content:"";position:absolute;bottom:6px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--in)}
+.mp .grid button.now{border-color:var(--mute)}
+.mp .grid button[aria-pressed=true]{background:var(--yel);color:#1f1f1f;font-weight:700}
+.mp .ft{display:flex;justify-content:space-between;margin-top:10px}
+.mp .ft button{border:0;background:transparent;color:#1a73e8;font-size:15px;font-weight:600;min-height:40px;padding:0 6px}
 .l1{background:var(--gH)}.l2{background:var(--rH)}.l3{background:var(--yelSoft)}
 </style>
 <section id="v-dash">
+<div style="position:relative">
 <div class="banner">
   <button class="nav" id="prev" aria-label="เดือนก่อน">&#8249;</button>
-  <h1 id="mName">เดือน<small id="mYear"></small></h1>
+  <button class="mbtn" id="mOpen" aria-haspopup="dialog" aria-expanded="false" aria-label="เลือกเดือนและปี"><h1 id="mName">เดือน<small id="mYear"></small></h1></button>
   <button class="nav" id="next" aria-label="เดือนถัดไป">&#8250;</button>
+</div>
+<div class="mp" id="mp" role="dialog" aria-label="เลือกเดือน" hidden>
+  <div class="yh"><button id="yPrev" aria-label="ปีก่อน">&#8249;</button><b id="yLab"></b><button id="yNext" aria-label="ปีถัดไป">&#8250;</button></div>
+  <div class="grid" id="mGrid"></div>
+  <div class="ft"><button id="mClose">ปิด</button><button id="mToday">เดือนนี้</button></div>
+</div>
 </div>
 <div class="box"><div class="tot">
   <div class="l1">รายรับ</div><div class="num" id="tIn">฿0.00</div>
@@ -397,6 +418,25 @@ for(const id of ["cIn","cOut"]){const tb=$(id);
     if(i.value.trim()!==""&&!(v>=0)){toast("ใส่ตัวเลขเท่านั้น");renderDash();return}
     setTotal(i.dataset.t,i.dataset.c,i.value.trim()===""?0:v)});
 }
+/* month picker */
+const MONS=["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
+let py=0;
+function drawPicker(){
+  $("yLab").textContent="ปี "+(py+543);
+  const t=new Date(),has=new Set(all().map(x=>x.d.slice(0,7)));
+  $("mGrid").innerHTML=MONS.map((m,i)=>{const k=py+"-"+pad(i+1);
+    const cls=[has.has(k)?"has":"",(t.getFullYear()===py&&t.getMonth()===i)?"now":""].join(" ");
+    return `<button class="${cls}" data-m="${i}" aria-pressed="${view.getFullYear()===py&&view.getMonth()===i}">${m}</button>`}).join("");
+}
+function openPicker(on){$("mp").hidden=!on;$("mOpen").setAttribute("aria-expanded",on);if(on){py=view.getFullYear();drawPicker()}}
+$("mOpen").onclick=()=>openPicker($("mp").hidden);
+$("mClose").onclick=()=>openPicker(false);
+$("yPrev").onclick=()=>{py--;drawPicker()};
+$("yNext").onclick=()=>{py++;drawPicker()};
+$("mGrid").onclick=e=>{const b=e.target.closest("button");if(!b)return;view=new Date(py,+b.dataset.m,1);openPicker(false);render()};
+$("mToday").onclick=()=>{const t=new Date();view=new Date(t.getFullYear(),t.getMonth(),1);openPicker(false);render()};
+document.addEventListener("click",e=>{if(!$("mp").hidden&&!e.target.closest("#mp,#mOpen"))openPicker(false)});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("mp").hidden)openPicker(false)});
 $("prev").onclick=()=>{view.setMonth(view.getMonth()-1);render()};
 $("next").onclick=()=>{view.setMonth(view.getMonth()+1);render()};
 ["q","scope","ftype","fcat"].forEach(id=>$(id).addEventListener("input",renderTx));
