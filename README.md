@@ -16,3 +16,6 @@ https://treenartbet.github.io/rayrub-rayjai/
 
 ## แก้แอพ
 แก้ `www/index.html` แล้ว push ขึ้น main รอประมาณ 5–10 นาที APK ตัวใหม่จะอยู่ใน Releases → latest
+
+## กุญแจเซ็นแอพ
+`signing/debug.keystore` ใช้เซ็น APK ทุกเวอร์ชันด้วยกุญแจเดียวกัน เพื่อให้ติดตั้งทับของเดิมได้โดยข้อมูลไม่หาย ห้ามลบไฟล์นี้

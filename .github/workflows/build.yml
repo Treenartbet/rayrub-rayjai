@@ -39,6 +39,11 @@ jobs:
           cp -r android-icons/mipmap-* android/app/src/main/res/
           for f in $(find android/app/src/main/res -name splash.png); do cp android-icons/splash.png "$f"; done
 
+      - name: Use the fixed signing key (so updates install over the old app)
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
+
       - name: Build APK
         working-directory: android
         run: |
