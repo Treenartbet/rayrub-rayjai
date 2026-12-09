@@ -1,0 +1,356 @@
+/**
+ * แอพรายรับ-รายจ่าย ↔ Google ชีต
+ *
+ * วิธีใช้ (ครั้งเดียว):
+ * 1. วางโค้ดนี้ทั้งหมดแทนที่ของเดิมใน รหัส.gs แล้วกดบันทึก
+ * 2. เลือกฟังก์ชัน setup ด้านบน แล้วกด "เรียกใช้" → อนุญาตสิทธิ์
+ *    (จะสร้างแท็บใหม่ ย้ายข้อมูลเก่าจากแท็บ Transaction มาให้ และแสดงรหัสซิงค์)
+ * 3. การทำให้ใช้งานได้ → การทำให้ใช้งานได้รายการใหม่ → ประเภท "เว็บแอป"
+ *    เรียกใช้ในฐานะ: ฉัน   ผู้ที่มีสิทธิ์เข้าถึง: ทุกคน   → ทำให้ใช้งานได้ → คัดลอก URL
+ * 4. ในแอพ: ตั้งค่า → ซิงค์กับ Google ชีต → วาง URL และรหัสซิงค์ → เชื่อมต่อ
+ *
+ * แท็บเดิมทั้งหมดไม่ถูกแก้ไข
+ */
+
+var SHEET_ID = '1qaBXPZgY-EOu6inEPSlkVOoO5y9eI6hpZqagpV7Fqmc';
+var T_ITEMS = 'แอพ_รายการ', T_DASH = 'แอพ_ภาพรวม', T_NOTES = 'แอพ_บันทึก', T_SET = 'แอพ_ตั้งค่า';
+var H_ITEMS = ['ID', 'วันที่', 'ประเภท', 'หมวดหมู่', 'จำนวนเงิน', 'รายละเอียด', 'กระปุก', 'ฝาก/ถอน', 'แก้ไขล่าสุด'];
+var H_NOTES = ['เดือน', 'สรุป', 'หมายเหตุเงินเก็บ', 'แก้ไขล่าสุด'];
+var CAT_IN = ['เงินเดือน', 'รายได้เสริม', 'อื่นๆ'];
+var CAT_OUT = ['ค่าเดินทาง', 'ค่าโทรศัพท์', 'ค่าอาหาร', 'ค่าของใช้', 'ความบันเทิง', 'ครอบครัว', 'อื่นๆ', 'เงินเก็บ'];
+var SAVE = 'เงินเก็บ';
+
+function ss_() {
+  var a = SpreadsheetApp.getActiveSpreadsheet();
+  return a || SpreadsheetApp.openById(SHEET_ID);
+}
+function tz_() { return ss_().getSpreadsheetTimeZone() || 'Asia/Bangkok'; }
+
+/* ---------------- setup ---------------- */
+function setup() {
+  var ss = ss_();
+  var it = ss.getSheetByName(T_ITEMS) || ss.insertSheet(T_ITEMS);
+  if (it.getLastRow() === 0) it.appendRow(H_ITEMS);
+  it.getRange(1, 1, 1, H_ITEMS.length).setValues([H_ITEMS]).setFontWeight('bold').setBackground('#fbbc04');
+  it.setFrozenRows(1);
+  it.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
+  it.getRange('E2:E').setNumberFormat('#,##0.00');
+  it.getRange('I2:I').setNumberFormat('dd/mm/yyyy hh:mm');
+  it.hideColumns(1);
+  it.setColumnWidth(6, 260);
+  var typeRule = SpreadsheetApp.newDataValidation().requireValueInList(['รายรับ', 'รายจ่าย'], true).setAllowInvalid(false).build();
+  it.getRange('C2:C').setDataValidation(typeRule);
+  var catRule = SpreadsheetApp.newDataValidation().requireValueInList(uniq_(CAT_IN.concat(CAT_OUT)), true).setAllowInvalid(true).build();
+  it.getRange('D2:D').setDataValidation(catRule);
+  var wRule = SpreadsheetApp.newDataValidation().requireValueInList(['ฝาก', 'ถอน'], true).setAllowInvalid(true).build();
+  it.getRange('H2:H').setDataValidation(wRule);
+
+  var nt = ss.getSheetByName(T_NOTES) || ss.insertSheet(T_NOTES);
+  nt.getRange(1, 1, 1, H_NOTES.length).setValues([H_NOTES]).setFontWeight('bold').setBackground('#fbbc04');
+  nt.setFrozenRows(1);
+  nt.getRange('A2:A').setNumberFormat('@');
+  nt.setColumnWidth(2, 360); nt.setColumnWidth(3, 260);
+
+  var st = ss.getSheetByName(T_SET) || ss.insertSheet(T_SET);
+  st.getRange(1, 1, 1, 3).setValues([['ค่า', 'ข้อมูล (แอพจัดการเอง ไม่ต้องแก้)', 'แก้ไขล่าสุด']]).setFontWeight('bold');
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('SYNC_KEY');
+  if (!key) { key = Utilities.getUuid().replace(/-/g, '').slice(0, 12); props.setProperty('SYNC_KEY', key); }
+  setSetting_('รหัสซิงค์', key, 0);
+
+  var imported = importOldTransactions_();
+  buildDashboard_();
+  stampMissing_();
+
+  var msg = 'ตั้งค่าเสร็จแล้ว\n\nรหัสซิงค์: ' + key + '\n\nย้ายข้อมูลจากแท็บ Transaction มา ' + imported + ' รายการ\n' +
+            'ขั้นต่อไป: การทำให้ใช้งานได้ → การทำให้ใช้งานได้รายการใหม่ → เว็บแอป (ผู้ที่มีสิทธิ์เข้าถึง: ทุกคน)';
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
+  return msg;
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('แอพรายรับรายจ่าย')
+    .addItem('แสดงรหัสซิงค์', 'showKey')
+    .addItem('สร้างหน้าภาพรวมใหม่', 'buildDashboard_')
+    .addToUi();
+}
+function showKey() {
+  var k = PropertiesService.getScriptProperties().getProperty('SYNC_KEY') || '(ยังไม่ได้รัน setup)';
+  SpreadsheetApp.getUi().alert('รหัสซิงค์: ' + k);
+}
+
+/* rows typed by hand in แอพ_รายการ get an ID and a timestamp */
+function onEdit(e) {
+  var sh = e.range.getSheet();
+  var name = sh.getName();
+  if (name !== T_ITEMS && name !== T_NOTES) return;
+  var r0 = Math.max(2, e.range.getRow()), r1 = e.range.getLastRow();
+  if (r1 < 2) return;
+  var now = new Date();
+  if (name === T_NOTES) { for (var r = r0; r <= r1; r++) sh.getRange(r, 4).setValue(now); return; }
+  var vals = sh.getRange(r0, 1, r1 - r0 + 1, H_ITEMS.length).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    var row = vals[i];
+    if (!row[1] && !row[4]) continue;
+    if (!row[0]) sh.getRange(r0 + i, 1).setValue('s' + now.getTime().toString(36) + i + Math.random().toString(36).slice(2, 6));
+    if (!row[2]) sh.getRange(r0 + i, 3).setValue('รายจ่าย');
+    sh.getRange(r0 + i, 9).setValue(now);
+  }
+}
+
+/* ---------------- web app ---------------- */
+function doGet(e) { return handle_(e, null); }
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return out_({ ok: false, error: 'bad json' }); }
+  return handle_(e, body);
+}
+function handle_(e, body) {
+  var key = (body && body.key) || (e && e.parameter && e.parameter.key);
+  var good = PropertiesService.getScriptProperties().getProperty('SYNC_KEY');
+  if (!good || key !== good) return out_({ ok: false, error: 'รหัสซิงค์ไม่ถูกต้อง' });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (body) apply_(body);
+    return out_(dump_());
+  } finally { lock.releaseLock(); }
+}
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/* ---------------- read / write ---------------- */
+function serial_(ymd) { var p = ymd.split('-'); return (Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC(1899, 11, 30)) / 86400000; }
+function ymd_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM-dd');
+  if (typeof v === 'number') return Utilities.formatDate(new Date(Date.UTC(1899, 11, 30) + v * 86400000), 'UTC', 'yyyy-MM-dd');
+  var s = String(v || '').trim(), m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return m[1] + '-' + pad_(m[2]) + '-' + pad_(m[3]);
+  if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/))) {
+    var y = +m[3]; if (y < 100) { y = 1957 + y; if (y < 2000) y += 43; } else if (y > 2400) y -= 543; /* 2-digit years are read as Buddhist years (69 = 2569) */
+    return y + '-' + pad_(m[2]) + '-' + pad_(m[1]);
+  }
+  return '';
+}
+function pad_(n) { return ('0' + n).slice(-2); }
+function ms_(v) { return v instanceof Date ? v.getTime() : (+v || 0); }
+function uniq_(a) { var s = {}, r = []; a.forEach(function (x) { if (!s[x]) { s[x] = 1; r.push(x); } }); return r; }
+
+function readItems_() {
+  var sh = ss_().getSheetByName(T_ITEMS), n = sh.getLastRow() - 1;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, H_ITEMS.length).getValues().map(function (r, i) {
+    return { row: i + 2, id: String(r[0] || ''), d: ymd_(r[1]), t: r[2] === 'รายรับ' ? 'in' : 'out', c: String(r[3] || 'อื่นๆ'),
+             a: Math.abs(+String(r[4]).replace(/[,฿\s]/g, '') || 0), n: String(r[5] || ''), jn: String(r[6] || ''), w: r[7] === 'ถอน' ? 1 : 0, u: ms_(r[8]) };
+  }).filter(function (x) { return x.id && x.d && x.a > 0; });
+}
+function itemRow_(x) {
+  return [x.id, serial_(x.d), x.t === 'in' ? 'รายรับ' : 'รายจ่าย', x.c, x.a, x.n || '', x.jn || '',
+          x.c === SAVE && x.t === 'out' ? (x.w ? 'ถอน' : 'ฝาก') : '', new Date(x.u || Date.now())];
+}
+
+function apply_(b) {
+  var ss = ss_(), sh = ss.getSheetByName(T_ITEMS);
+  var ops = b.ops || [];
+  if (ops.length) {
+    var cur = readItems_(), byId = {};
+    cur.forEach(function (x) { byId[x.id] = x; });
+    var dels = [];
+    ops.forEach(function (op) {
+      if (op.op === 'del') { if (byId[op.id]) { dels.push(byId[op.id].row); delete byId[op.id]; } return; }
+      var x = op.item; if (!x || !x.id || !x.d || !(x.a > 0)) return;
+      var old = byId[x.id];
+      if (old) {
+        if (old.u > (x.u || 0)) return; /* sheet copy is newer */
+        sh.getRange(old.row, 1, 1, H_ITEMS.length).setValues([itemRow_(x)]);
+        old.u = x.u;
+      } else {
+        sh.appendRow(itemRow_(x));
+        byId[x.id] = { row: sh.getLastRow(), u: x.u, id: x.id };
+      }
+    });
+    dels.sort(function (a, c) { return c - a; }).forEach(function (r) { sh.deleteRow(r); });
+    sh.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
+  }
+  if (b.notes) {
+    var nt = ss.getSheetByName(T_NOTES), have = {};
+    var nv = nt.getLastRow() > 1 ? nt.getRange(2, 1, nt.getLastRow() - 1, 4).getValues() : [];
+    nv.forEach(function (r, i) { have[String(r[0])] = { row: i + 2, u: ms_(r[3]) }; });
+    Object.keys(b.notes).forEach(function (k) {
+      var n = b.notes[k]; if (!/^\d{4}-\d{2}$/.test(k) || !n) return;
+      var row = [k, n.s || '', n.v || '', new Date(n.u || Date.now())];
+      if (have[k]) { if (have[k].u >= (n.u || 0)) return; nt.getRange(have[k].row, 1, 1, 4).setValues([row]); }
+      else nt.appendRow(row);
+    });
+  }
+  if (b.settings) {
+    ['budget', 'rec', 'goals'].forEach(function (k) {
+      var s = b.settings[k]; if (!s) return;
+      var cur = getSetting_(k);
+      if (!cur || (cur.u || 0) < (s.u || 0)) setSetting_(k, JSON.stringify(s.v), s.u || Date.now());
+    });
+    if (b.settings.budget) writeBudgets_();
+  }
+}
+
+function dump_() {
+  var items = readItems_().map(function (x) { delete x.row; return x; });
+  var notes = {}, nt = ss_().getSheetByName(T_NOTES);
+  if (nt.getLastRow() > 1) nt.getRange(2, 1, nt.getLastRow() - 1, 4).getValues().forEach(function (r) {
+    var k = r[0] instanceof Date ? Utilities.formatDate(r[0], tz_(), 'yyyy-MM') : String(r[0]);
+    if (/^\d{4}-\d{2}$/.test(k)) notes[k] = { m: k, s: String(r[1] || ''), v: String(r[2] || ''), u: ms_(r[3]) };
+  });
+  var settings = {};
+  ['budget', 'rec', 'goals'].forEach(function (k) { var s = getSetting_(k); if (s) { try { settings[k] = { v: JSON.parse(s.v), u: s.u }; } catch (e) {} } });
+  return { ok: true, items: items, notes: notes, settings: settings, at: Date.now() };
+}
+
+function getSetting_(k) {
+  var st = ss_().getSheetByName(T_SET); if (!st || st.getLastRow() < 2) return null;
+  var v = st.getRange(2, 1, st.getLastRow() - 1, 3).getValues();
+  for (var i = 0; i < v.length; i++) if (v[i][0] === k) return { v: String(v[i][1]), u: ms_(v[i][2]), row: i + 2 };
+  return null;
+}
+function setSetting_(k, val, u) {
+  var st = ss_().getSheetByName(T_SET), cur = getSetting_(k), row = [k, val, u ? new Date(u) : ''];
+  if (cur) st.getRange(cur.row, 1, 1, 3).setValues([row]); else st.appendRow(row);
+}
+function stampMissing_() {
+  var sh = ss_().getSheetByName(T_ITEMS), n = sh.getLastRow() - 1; if (n < 1) return;
+  var v = sh.getRange(2, 1, n, H_ITEMS.length).getValues(), now = new Date(), changed = false;
+  v.forEach(function (r, i) {
+    if ((r[1] || r[4]) && !r[0]) { r[0] = 's' + now.getTime().toString(36) + i; changed = true; }
+    if ((r[1] || r[4]) && !r[8]) { r[8] = now; changed = true; }
+  });
+  if (changed) sh.getRange(2, 1, n, H_ITEMS.length).setValues(v);
+}
+
+/* ---------------- import from the old "Transaction" tab ---------------- */
+function importOldTransactions_() {
+  var ss = ss_(), src = ss.getSheetByName('Transaction'), dst = ss.getSheetByName(T_ITEMS);
+  if (!src) return 0;
+  var v = src.getDataRange().getValues(), hr = -1, col = {};
+  for (var r = 0; r < Math.min(v.length, 30) && hr < 0; r++) {
+    var row = v[r].map(function (x) { return String(x).trim(); });
+    if (row.indexOf('วันที่') >= 0 && row.join('|').indexOf('จำนวน') >= 0) {
+      hr = r;
+      row.forEach(function (h, c) {
+        if (h === 'วันที่') col.d = c;
+        else if (h.indexOf('ประเภท') === 0) col.t = c;
+        else if (h.indexOf('หมวด') === 0) col.c = c;
+        else if (h.indexOf('จำนวน') === 0) col.a = c;
+        else if (h.indexOf('รายละเอียด') === 0 || h.indexOf('หมายเหตุ') === 0) col.n = c;
+      });
+    }
+  }
+  if (hr < 0 || col.d === undefined || col.a === undefined) return 0;
+  var have = {}; readItems_().forEach(function (x) { have[x.id] = 1; });
+  var rows = [], now = new Date();
+  for (var i = hr + 1; i < v.length; i++) {
+    var d = ymd_(v[i][col.d]), a = Math.abs(+String(v[i][col.a]).replace(/[,฿\s]/g, '') || 0);
+    if (!d || !(a > 0)) continue;
+    var id = 'imp-' + (i + 1); if (have[id]) continue;
+    var t = col.t !== undefined && String(v[i][col.t]).indexOf('รับ') >= 0 ? 'in' : 'out';
+    var c = col.c !== undefined ? String(v[i][col.c] || '').trim() : '';
+    if (!c) c = 'อื่นๆ';
+    rows.push(itemRow_({ id: id, d: d, t: t, c: c, a: a, n: col.n !== undefined ? String(v[i][col.n] || '') : '', u: now.getTime() }));
+  }
+  if (rows.length) dst.getRange(dst.getLastRow() + 1, 1, rows.length, H_ITEMS.length).setValues(rows);
+  return rows.length;
+}
+
+/* ---------------- dashboard tab with formulas ---------------- */
+function buildDashboard_() {
+  var ss = ss_(), sh = ss.getSheetByName(T_DASH);
+  if (sh) { sh.getCharts().forEach(function (c) { sh.removeChart(c); }); sh.clear(); sh.clearConditionalFormatRules(); }
+  else sh = ss.insertSheet(T_DASH, 0);
+  var I = "'" + T_ITEMS + "'!";
+  var D = I + '$B:$B', T = I + '$C:$C', C = I + '$D:$D', A = I + '$E:$E', W = I + '$H:$H';
+  var R = function (start, end) { return D + ',">="&' + start + ',' + D + ',"<="&' + end; };
+  var s0 = 'EOMONTH($C$2,-1)+1', s1 = 'EOMONTH($C$2,0)';
+
+  sh.setColumnWidths(1, 8, 110); sh.setColumnWidth(2, 140); sh.setColumnWidth(5, 140);
+  sh.getRange('B1').setValue('ภาพรวมจากแอพ').setFontSize(16).setFontWeight('bold');
+  sh.getRange('B2').setValue('เดือน').setFontWeight('bold');
+  var today = new Date();
+  sh.getRange('C2').setValue(new Date(today.getFullYear(), today.getMonth(), 1)).setNumberFormat('mmmm yyyy')
+    .setBackground('#fbbc04').setFontWeight('bold').setFontSize(13)
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireDate().build()).setNote('พิมพ์วันที่ใดก็ได้ในเดือนที่อยากดู เช่น 1/11/2026');
+
+  var inF = 'SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(s0, s1) + ')';
+  var allOut = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(s0, s1) + ')';
+  var saveIn = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน",' + R(s0, s1) + ')';
+  var saveW = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน",' + R(s0, s1) + ')';
+  var saveAll = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + R(s0, s1) + ')';
+  sh.getRange('B4:C7').setValues([['รายรับ', ''], ['รายจ่าย', ''], ['เงินเก็บ', ''], ['คงเหลือ', '']]);
+  sh.getRange('C4').setFormula('=' + inF);
+  sh.getRange('C5').setFormula('=' + allOut + '-' + saveAll);
+  sh.getRange('C6').setFormula('=' + saveIn + '-' + saveW);
+  sh.getRange('C7').setFormula('=C4-C5-C6');
+  sh.getRange('B4:B7').setFontWeight('bold');
+  sh.getRange('B4:C4').setBackground('#d9ead3'); sh.getRange('B5:C5').setBackground('#f4cccc');
+  sh.getRange('B6:C6').setBackground('#c9daf8'); sh.getRange('B7:C7').setBackground('#fff2cc').setFontWeight('bold');
+  sh.getRange('C4:C7').setNumberFormat('฿#,##0.00');
+  sh.getRange('B8').setFormula('=IF(C4>0,"ออม "&TEXT(C6/C4,"0%")&" · ใช้จ่าย "&TEXT(C5/C4,"0%"),"")').setFontColor('#666666');
+
+  /* expense categories with budget */
+  sh.getRange('E3:H3').setValues([['รายจ่ายตามหมวด', 'จำนวน', 'งบ/เดือน', 'สถานะ']]).setFontWeight('bold').setBackground('#f4cccc');
+  var outCats = CAT_OUT.filter(function (c) { return c !== SAVE; });
+  outCats.forEach(function (c, i) {
+    var r = 4 + i;
+    sh.getRange(r, 5).setValue(c);
+    sh.getRange(r, 6).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',E' + r + ',' + R(s0, s1) + ')');
+    sh.getRange(r, 8).setFormula('=IF(G' + r + '="","",IF(F' + r + '>G' + r + ',"เกินงบ "&TEXT(F' + r + '-G' + r + ',"#,##0"),"เหลือ "&TEXT(G' + r + '-F' + r + ',"#,##0")))');
+  });
+  var last = 3 + outCats.length;
+  sh.getRange('F4:G' + last).setNumberFormat('฿#,##0.00');
+  sh.getRange('E' + (last + 1)).setValue('รวม').setFontWeight('bold');
+  sh.getRange('F' + (last + 1)).setFormula('=SUM(F4:F' + last + ')').setNumberFormat('฿#,##0.00').setFontWeight('bold');
+  var cf = sh.getConditionalFormatRules();
+  cf.push(SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('เกินงบ').setFontColor('#c5221f').setBold(true).setRanges([sh.getRange('H4:H' + last)]).build());
+  sh.setConditionalFormatRules(cf);
+
+  /* income categories */
+  var ir = last + 3;
+  sh.getRange(ir, 5, 1, 2).setValues([['รายรับตามหมวด', 'จำนวน']]).setFontWeight('bold').setBackground('#d9ead3');
+  CAT_IN.forEach(function (c, i) {
+    var r = ir + 1 + i;
+    sh.getRange(r, 5).setValue(c);
+    sh.getRange(r, 6).setFormula('=SUMIFS(' + A + ',' + T + ',"รายรับ",' + C + ',E' + r + ',' + R(s0, s1) + ')').setNumberFormat('฿#,##0.00');
+  });
+
+  /* last 12 months */
+  var mr = 11;
+  sh.getRange(mr, 2, 1, 4).setValues([['12 เดือนล่าสุด', 'รายรับ', 'รายจ่าย', 'เงินเก็บ']]);
+  sh.getRange(mr, 2, 1, 4).setFontWeight('bold').setBackground('#fff2cc');
+  for (var i = 0; i < 12; i++) {
+    var r = mr + 1 + i, m0 = 'EOMONTH($B' + r + ',-1)+1', m1 = 'EOMONTH($B' + r + ',0)';
+    sh.getRange(r, 2).setFormula('=EDATE($C$2,' + (i - 11) + ')').setNumberFormat('mmm yy');
+    sh.getRange(r, 3).setFormula('=SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(m0, m1) + ')');
+    sh.getRange(r, 4).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + R(m0, m1) + ')');
+    sh.getRange(r, 5).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน",' + R(m0, m1) + ')');
+  }
+  sh.getRange(mr + 1, 3, 12, 3).setNumberFormat('#,##0');
+
+  var bar = sh.newChart().asColumnChart().addRange(sh.getRange(mr, 2, 13, 4))
+    .setNumHeaders(1).setOption('title', 'รายรับ / รายจ่าย / เงินเก็บ รายเดือน')
+    .setOption('colors', ['#34a853', '#e8453c', '#1a5fd0']).setOption('legend', { position: 'bottom' })
+    .setPosition(mr + 14, 2, 0, 0).setOption('width', 620).setOption('height', 300).build();
+  sh.insertChart(bar);
+  var pie = sh.newChart().asPieChart().addRange(sh.getRange('E3:F' + last)).setNumHeaders(1)
+    .setOption('title', 'สัดส่วนรายจ่ายเดือนที่เลือก').setOption('pieHole', 0.5)
+    .setOption('colors', ['#4285f4', '#a142f4', '#f9ab00', '#e8710a', '#e8453c', '#12b5cb', '#9aa0a6'])
+    .setPosition(mr + 14, 7, 0, 0).setOption('width', 420).setOption('height', 300).build();
+  sh.insertChart(pie);
+  sh.setFrozenRows(2);
+  writeBudgets_();
+}
+
+/* copy budgets from the app's settings into the dashboard's "งบ/เดือน" column */
+function writeBudgets_() {
+  var sh = ss_().getSheetByName(T_DASH); if (!sh) return;
+  var s = getSetting_('budget'), b = {};
+  try { b = s ? JSON.parse(s.v) : {}; } catch (e) {}
+  var outCats = CAT_OUT.filter(function (c) { return c !== SAVE; });
+  sh.getRange(4, 7, outCats.length, 1).setValues(outCats.map(function (c) { return [b[c] || '']; }));
+}
