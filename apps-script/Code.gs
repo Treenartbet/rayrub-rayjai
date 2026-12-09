@@ -93,6 +93,7 @@ function onEdit(e) {
   for (var i = 0; i < vals.length; i++) {
     var row = vals[i];
     if (!row[1] && !row[4]) continue;
+    if (row[1] instanceof Date && row[1].getFullYear() > 2400) sh.getRange(r0 + i, 2).setValue(fixDate_(row[1]));
     if (!row[0]) sh.getRange(r0 + i, 1).setValue('s' + now.getTime().toString(36) + i + Math.random().toString(36).slice(2, 6));
     if (!row[2]) sh.getRange(r0 + i, 3).setValue('รายจ่าย');
     sh.getRange(r0 + i, 9).setValue(now);
@@ -121,8 +122,13 @@ function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).set
 
 /* ---------------- read / write ---------------- */
 function serial_(ymd) { var p = ymd.split('-'); return (Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC(1899, 11, 30)) / 86400000; }
+/* dates typed as Buddhist years (26/12/2568) are stored by Sheets as year 2568 CE: shift them back */
+function fixDate_(v) {
+  if (v instanceof Date && v.getFullYear() > 2400) { var d = new Date(v.getTime()); d.setFullYear(d.getFullYear() - 543); return d; }
+  return v;
+}
 function ymd_(v) {
-  if (v instanceof Date) return Utilities.formatDate(v, tz_(), 'yyyy-MM-dd');
+  if (v instanceof Date) return Utilities.formatDate(fixDate_(v), tz_(), 'yyyy-MM-dd');
   if (typeof v === 'number') return Utilities.formatDate(new Date(Date.UTC(1899, 11, 30) + v * 86400000), 'UTC', 'yyyy-MM-dd');
   var s = String(v || '').trim(), m;
   if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return m[1] + '-' + pad_(m[2]) + '-' + pad_(m[3]);
@@ -223,6 +229,21 @@ function stampMissing_() {
     if ((r[1] || r[4]) && !r[8]) { r[8] = now; changed = true; }
   });
   if (changed) sh.getRange(2, 1, n, H_ITEMS.length).setValues(v);
+}
+
+/* run once: fix rows whose year was saved as a Buddhist year */
+function repairDates() {
+  var sh = ss_().getSheetByName(T_ITEMS), n = sh.getLastRow() - 1, fixed = 0;
+  if (n < 1) return 0;
+  var rg = sh.getRange(2, 2, n, 1), v = rg.getValues();
+  v.forEach(function (r) {
+    if (r[0] instanceof Date && r[0].getFullYear() > 2400) { r[0] = fixDate_(r[0]); fixed++; }
+    else if (typeof r[0] === 'string' && ymd_(r[0])) { r[0] = serial_(ymd_(r[0])); fixed++; }
+  });
+  if (fixed) { rg.setValues(v); rg.setNumberFormat('dd/mm/yyyy'); }
+  var msg = 'แก้วันที่แล้ว ' + fixed + ' รายการ';
+  Logger.log(msg);
+  return msg;
 }
 
 /* ---------------- import from the old "Transaction" tab ---------------- */
