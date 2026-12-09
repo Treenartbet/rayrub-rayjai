@@ -236,6 +236,7 @@ h2.sec span{color:var(--ink)}
 .autot{padding:12px 14px;font-size:14px;line-height:1.7}
 .autot b{font-weight:600}
 .autot .h{font-size:13px;color:var(--mute);display:block;margin-bottom:2px}
+.sync-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
 .foot{font-size:14px;padding:10px 12px;border-top:1px solid var(--line);display:flex;justify-content:space-between}
 </style>
 <section id="v-note" hidden>
@@ -264,7 +265,18 @@ h2.sec span{color:var(--ink)}
 .bk textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px;font-size:13px;font-family:ui-monospace,monospace}
 </style>
 <section id="v-set" hidden>
-  <h2 class="sec" style="margin-top:4px">งบต่อเดือนของแต่ละหมวด</h2>
+  <h2 class="sec" id="syncSec" style="margin-top:4px">ซิงค์กับ Google ชีต</h2>
+  <div class="card"><div class="bk">
+    <p id="syncInfo">เชื่อมแอพกับชีต “รายรับ-รายจ่าย” แล้วรายการจะตรงกันทั้งในมือถือและในชีตบนคอม</p>
+    <div id="syncForm">
+      <label class="f">ลิงก์เว็บแอป (จาก Apps Script)<input id="syUrl" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+      <label class="f">รหัสซิงค์<input id="syKey" placeholder="รหัส 12 ตัวที่ได้จาก setup" autocomplete="off"></label>
+    </div>
+    <div class="row2"><button class="btn pri" id="syGo">เชื่อมต่อ</button><button class="btn" id="syOff" hidden>ยกเลิกการเชื่อม</button></div>
+    <p id="syStat" style="font-weight:500"></p>
+  </div></div>
+
+  <h2 class="sec">งบต่อเดือนของแต่ละหมวด</h2>
   <div class="card" id="budList"></div>
   <p class="nh" style="margin:8px 4px 0">ปล่อยว่างถ้าไม่ต้องการตั้งงบ หมวดที่ใช้เกินงบจะขึ้นเตือนในหน้าภาพรวม</p>
 
@@ -435,7 +447,10 @@ let items=[],notes={},budgets={},rec=[],goals=[],recSkip={},demo=false,cur="dash
 let view=new Date();view.setDate(1);
 const mkey=()=>view.getFullYear()+"-"+pad(view.getMonth()+1);
 let txCol=null,noteCol=null,setCol=null;
-const LS="rrj-items-v1",LN="rrj-notes-v1",LB="rrj-budget-v1",LR="rrj-rec-v1",LG="rrj-goals-v1",LK="rrj-recskip-v1";
+const LS="rrj-items-v1",LN="rrj-notes-v1",LB="rrj-budget-v1",LR="rrj-rec-v1",LG="rrj-goals-v1",LK="rrj-recskip-v1",LSY="rrj-sync-v1",LQ="rrj-queue-v1",LSU="rrj-setu-v1";
+let sync={url:"",key:"",last:0,err:""},queue=[],setU={budget:0,rec:0,goals:0},syncing=false,syncTimer=null;
+const inClaude=/claude\.ai|claudeusercontent|anthropic/.test(location.hostname);
+const syncOn=()=>!!(sync.url&&sync.key)&&!inClaude;
 const lsGet=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 
@@ -570,7 +585,7 @@ function renderRecBanner(){
   const tot=p.reduce((s,r)=>s+(r.t==="in"?r.a:-r.a),0);
   el.innerHTML=`<b>รายการประจำ ${MONS[view.getMonth()]} ยังไม่ได้ลง ${p.length} รายการ</b>${p.map(r=>esc(r.n||r.c)+" "+fmt(r.a)).join(" · ")}<div class="row2"><button class="pri" id="recAll">ลงทั้งหมด</button><button id="recSkipB">ข้ามเดือนนี้</button></div>`;
   $("recAll").onclick=async()=>{const k=mkey();if(demo){demo=false;items=[]}
-    const add=p.map(r=>({id:recId(r,k),t:r.t,a:r.a,c:r.c,n:r.n||"",d:recDate(r,k),ts:Date.now(),...(r.j?{j:r.j}:{})}));
+    const add=p.map(r=>({id:recId(r,k),t:r.t,a:r.a,c:r.c,n:r.n||"",d:recDate(r,k),ts:Date.now(),u:Date.now(),...(r.j?{j:r.j}:{})}));
     add.forEach(x=>{items.push(x)});lsSet(LS,items);rerender();for(const x of add)await persist(x);
     toast("ลงรายการประจำแล้ว "+add.length+" รายการ",()=>{add.forEach(x=>remove(x.id))})};
   $("recSkipB").onclick=()=>{const k=mkey();recSkip[k]=[...new Set([...(recSkip[k]||[]),...p.map(r=>r.id)])];lsSet(LK,recSkip);renderRecBanner();toast("ข้ามรายการประจำเดือนนี้แล้ว")};
@@ -578,7 +593,7 @@ function renderRecBanner(){
 function renderRecList(){
   $("recList").innerHTML=rec.length?rec.map(r=>`<button class="tx" data-r="${esc(r.id)}"><i class="dot" style="background:${color(r.t,r.c)}"></i><span><b>${esc(r.n||r.c)}</b><small>${esc(r.c)} · ทุกวันที่ ${r.day||1}${r.j?" · "+esc(jarName(r.j)):""}</small></span><span class="a num ${r.t}">${r.t==="in"?"+":"−"}${fmt(r.a)}</span></button>`).join(""):`<div class="empty">ยังไม่มีรายการประจำ</div>`;
 }
-function saveRec(){lsSet(LR,rec);saveSetting("recurring",{r:rec})}
+function saveRec(){lsSet(LR,rec);saveSetting("recurring",{r:rec});touchSet("rec")}
 $("recAdd").onclick=()=>openForm(null,null,"rec");
 $("recList").onclick=e=>{const b=e.target.closest("[data-r]");if(b)openForm(rec.find(r=>r.id===b.dataset.r),null,"rec")};
 
@@ -603,7 +618,7 @@ function renderGoals(){
 let gEdit=null;
 function openGoal(g){gEdit=g||null;$("gTitle").textContent=g?"แก้เป้าหมาย":"เพิ่มเป้าหมาย / กระปุก";$("gName").value=g?g.name:"";$("gTarget").value=g&&g.target?g.target:"";
   $("gErr").textContent="";$("gDel").hidden=!g;$("gInfo").textContent=g?"ยอดในกระปุกตอนนี้ "+fmt(jarSaved(g.id))+" · ฝากหรือถอนผ่าน “+ เพิ่ม” แล้วเลือกหมวดเงินเก็บ":"";openSheet("gscrim");setTimeout(()=>$("gName").focus(),60)}
-function saveGoals(){lsSet(LG,goals);saveSetting("goals",{g:goals})}
+function saveGoals(){lsSet(LG,goals);saveSetting("goals",{g:goals});touchSet("goals")}
 $("goalAdd").onclick=()=>openGoal();
 $("goals").onclick=e=>{const b=e.target.closest("[data-g]");if(b)openGoal(goals.find(g=>g.id===b.dataset.g))};
 $("gform").onsubmit=e=>{e.preventDefault();const name=$("gName").value.trim(),tg=$("gTarget").value.trim()?num($("gTarget").value):0;
@@ -743,17 +758,17 @@ function autoSummary(){
 }
 $("autoUse").onclick=()=>{if(!autoText)return;const cur0=$("nSum").value.trim();$("nSum").value=cur0?cur0+"\n"+autoText:autoText;saveNote();toast("ใส่สรุปแล้ว แก้ต่อได้เลย")};
 let nt;
-function saveNote(){const k=mkey();notes[k]={m:k,s:$("nSum").value.trim(),v:$("nSave").value.trim()};lsSet(LN,notes);$("nState").textContent="กำลังบันทึก…";
+function saveNote(){const k=mkey();notes[k]={m:k,s:$("nSum").value.trim(),v:$("nSave").value.trim(),u:Date.now()};scheduleSync();lsSet(LN,notes);$("nState").textContent="กำลังบันทึก…";
   clearTimeout(nt);nt=setTimeout(async()=>{if(noteCol){try{await noteCol.doc(k).set(notes[k])}catch(e){}}$("nState").textContent="บันทึกแล้ว";renderNote()},700)}
 $("nSum").oninput=saveNote;$("nSave").oninput=saveNote;
 
 /* ---------- settings ---------- */
 function renderSet(){
-  renderRecList();
+  renderRecList();paintSync();
   $("budList").innerHTML=CATS.out.filter(([c])=>c!==SAVE).map(([c,col])=>`<div class="brow"><i class="dot" style="background:${col}"></i><span>${esc(c)}</span><input inputmode="decimal" enterkeyhint="done" data-b="${esc(c)}" value="${budgets[c]?fmt(budgets[c]):""}" placeholder="ไม่ตั้ง" aria-label="งบ${esc(c)}"></div>`).join("");
 }
 let bt;
-function saveBudget(c,v){if(v>0)budgets[c]=Math.round(v*100)/100;else delete budgets[c];lsSet(LB,budgets);
+function saveBudget(c,v){if(v>0)budgets[c]=Math.round(v*100)/100;else delete budgets[c];lsSet(LB,budgets);touchSet("budget");
   clearTimeout(bt);bt=setTimeout(async()=>{if(setCol){try{await setCol.doc("budget").set({b:budgets})}catch(e){}}},500)}
 function moneyInput(el,onCommit){
   el.addEventListener("focusin",e=>{const i=e.target.closest("input");if(!i)return;const v=num(i.value)||0;i.value=v?String(v):"";i.dataset.was=i.value;setTimeout(()=>i.select(),0)});
@@ -774,10 +789,68 @@ document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>show(b.datase
 function paintMonth(){$("mName").textContent=MONF[view.getMonth()];$("mYear").textContent=view.getFullYear()+543}
 const rerender=()=>{paintMonth();render()};
 
+/* ---------- sync with Google Sheets (Apps Script web app) ---------- */
+function touchSet(k){setU[k]=Date.now();lsSet(LSU,setU);scheduleSync()}
+function scheduleSync(){if(!syncOn())return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,1500)}
+function toWire(x){const o={...x};if(o.j){o.jn=jarName(o.j)}delete o.j;return o}
+function jarIdByName(name){if(!name)return "";let g=goals.find(g=>g.name===name);if(!g){g={id:uid(),name,target:0};goals.push(g);lsSet(LG,goals)}return g.id}
+async function syncNow(){
+  if(!syncOn()||syncing)return;syncing=true;paintSync("กำลังซิงค์…");
+  const sent=queue.slice();
+  const body={key:sync.key,ops:sent.map(q=>q.op==="del"?{op:"del",id:q.id}:{op:"up",item:toWire(q.item)}),
+    notes,settings:{budget:{v:budgets,u:setU.budget},rec:{v:rec,u:setU.rec},goals:{v:goals,u:setU.goals}}};
+  try{
+    const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),30000);
+    const r=await fetch(sync.url,{method:"POST",body:JSON.stringify(body),signal:ctl.signal,redirect:"follow"});clearTimeout(to);
+    const o=await r.json();
+    if(!o.ok)throw new Error(o.error||"ซิงค์ไม่สำเร็จ");
+    /* settings first (goals are needed to map jar names) */
+    const S=o.settings||{};
+    if(S.goals&&(S.goals.u||0)>setU.goals&&Array.isArray(S.goals.v)){goals=S.goals.v;setU.goals=S.goals.u;lsSet(LG,goals)}
+    if(S.rec&&(S.rec.u||0)>setU.rec&&Array.isArray(S.rec.v)){rec=S.rec.v;setU.rec=S.rec.u;lsSet(LR,rec)}
+    if(S.budget&&(S.budget.u||0)>setU.budget&&S.budget.v&&typeof S.budget.v==="object"){budgets=S.budget.v;setU.budget=S.budget.u;lsSet(LB,budgets)}
+    lsSet(LSU,setU);
+    /* items: the sheet is the source of truth, then replay what changed while we were waiting */
+    const sentIds=new Set(sent.map(q=>q.id+"|"+q.op+"|"+(q.item?q.item.u:"")));
+    queue=queue.filter(q=>!sentIds.has(q.id+"|"+q.op+"|"+(q.item?q.item.u:"")));
+    let next=(o.items||[]).map(x=>{const y={id:x.id,t:x.t,a:x.a,c:x.c,n:x.n||"",d:x.d,u:x.u||0};if(x.w)y.w=1;const j=jarIdByName(x.jn);if(j)y.j=j;const old=items.find(i=>i.id===x.id);if(old&&old.ts)y.ts=old.ts;return y});
+    for(const q of queue){next=next.filter(x=>x.id!==q.id);if(q.op==="up")next.push(q.item)}
+    items=next;
+    for(const k in (o.notes||{})){const n=o.notes[k];if(!notes[k]||(n.u||0)>(notes[k].u||0))notes[k]=n}
+    lsSet(LS,items);lsSet(LN,notes);lsSet(LQ,queue);
+    if(items.length)demo=false;
+    sync.last=Date.now();sync.err="";lsSet(LSY,sync);rerender();
+  }catch(e){sync.err=e.name==="AbortError"?"เชื่อมต่อนานเกินไป":e instanceof TypeError?"ไม่มีอินเทอร์เน็ต หรือเชื่อมต่อชีตไม่ได้ (ตรวจลิงก์และสิทธิ์ ‘ทุกคน’)":(e.message||"เชื่อมต่อไม่ได้");lsSet(LSY,sync)}
+  finally{syncing=false;paintSync();if(queue.length&&!sync.err)scheduleSync()}
+}
+function paintSync(msg){
+  if(!$("syStat"))return;
+  const on=syncOn();$("syncForm").hidden=on;$("syOff").hidden=!on;$("syGo").textContent=on?"ซิงค์ตอนนี้":"เชื่อมต่อ";
+  if(inClaude){$("syncInfo").textContent="หน้านี้เปิดอยู่ใน Claude ซึ่งต่อกับเว็บภายนอกไม่ได้ การซิงค์กับชีตใช้ได้ในแอพที่ติดตั้งในมือถือ หรือเว็บของแอพ";$("syGo").hidden=true;$("syncForm").hidden=true;$("syStat").textContent="";return}
+  const t=sync.last?new Date(sync.last):null;
+  $("syStat").innerHTML=msg?esc(msg):!on?"":sync.err?`<span class="sync-dot" style="background:var(--out)"></span>ซิงค์ไม่สำเร็จ: ${esc(sync.err)}${queue.length?` · รอส่ง ${queue.length} รายการ`:""}`
+    :`<span class="sync-dot" style="background:var(--in)"></span>ซิงค์ล่าสุด ${t?pad(t.getHours())+":"+pad(t.getMinutes())+" น.":"—"}${queue.length?` · รอส่ง ${queue.length} รายการ`:" · ข้อมูลตรงกับชีตแล้ว"}`;
+}
+$("syGo").onclick=()=>{
+  if(syncOn())return syncNow();
+  const url=$("syUrl").value.trim(),key=$("syKey").value.trim();
+  if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url))return toast("ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/");
+  if(!key)return toast("ใส่รหัสซิงค์ด้วย");
+  sync={url,key,last:0,err:""};lsSet(LSY,sync);
+  if(!demo)items.forEach(x=>{if(!x.u)x.u=x.ts||Date.now();queue.push({op:"up",id:x.id,item:x})});
+  lsSet(LQ,queue);for(const k in notes)if(!notes[k].u)notes[k].u=1;
+  ["budget","rec","goals"].forEach(k=>{if(!setU[k]&&((k==="budget"&&Object.keys(budgets).length)||(k==="rec"&&rec.length)||(k==="goals"&&goals.length)))setU[k]=1});
+  syncNow();
+};
+$("syOff").onclick=()=>{sync={url:"",key:"",last:0,err:""};queue=[];lsSet(LSY,sync);lsSet(LQ,queue);paintSync();toast("ยกเลิกการเชื่อมแล้ว ข้อมูลในเครื่องยังอยู่ครบ")};
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&syncOn())syncNow()});
+setInterval(()=>{if(syncOn()&&document.visibilityState==="visible")syncNow()},180000);
+
 /* ---------- storage ---------- */
-async function persist(x,rm){lsSet(LS,items);if(!txCol)return;
+function enqueue(op){if(!syncOn())return;queue=queue.filter(q=>q.id!==op.id);queue.push(op);lsSet(LQ,queue);scheduleSync()}
+async function persist(x,rm){lsSet(LS,items);enqueue(rm?{op:"del",id:x.id}:{op:"up",id:x.id,item:x});if(!txCol)return;
   try{rm?await txCol.doc(x.id).delete():await txCol.doc(x.id).set(x)}catch(e){toast("บันทึกออนไลน์ไม่สำเร็จ เก็บไว้ในเครื่องแล้ว")}}
-function upsert(x){const i=items.findIndex(y=>y.id===x.id);i<0?items.push(x):items[i]=x;demo=false;rerender();if(!$("cscrim").hidden)renderCat();persist(x)}
+function upsert(x){x.u=Date.now();const i=items.findIndex(y=>y.id===x.id);i<0?items.push(x):items[i]=x;demo=false;rerender();if(!$("cscrim").hidden)renderCat();persist(x)}
 function remove(id){const x=items.find(y=>y.id===id);if(!x)return;items=items.filter(y=>y.id!==id);rerender();if(!$("cscrim").hidden)renderCat();persist(x,true);toast("ลบแล้ว",()=>upsert(x))}
 let tt;
 function toast(msg,undo){$("toastMsg").textContent=msg;$("undo").hidden=!undo;$("toast").hidden=false;
@@ -918,6 +991,7 @@ async function restore(txt){
   if(setCol){try{await setCol.doc("budget").set({b:budgets})}catch(e){}}
   if(txCol)for(const x of ok){try{await txCol.doc(x.id).set(x)}catch(e){}}
   if(noteCol)for(const k in notes){try{await noteCol.doc(k).set(notes[k])}catch(e){}}
+  ok.forEach(x=>enqueue({op:"up",id:x.id,item:x}));touchSet("budget");touchSet("rec");touchSet("goals");
   rerender();toast("กู้คืนแล้ว เพิ่มใหม่ "+add+" รายการ");
 }
 $("bkFile").onchange=async e=>{const f=e.target.files[0];if(f)restore(await f.text());e.target.value=""};
@@ -929,7 +1003,9 @@ if(location.hostname&&!/claude/.test(location.hostname)&&location.protocol==="ht
 
 /* ---------- start ---------- */
 items=lsGet(LS,[]).filter(x=>x&&x.d&&x.c);notes=lsGet(LN,{});budgets=lsGet(LB,{});rec=lsGet(LR,[]);goals=lsGet(LG,[]);recSkip=lsGet(LK,{});demo=!items.length;
+sync={...sync,...lsGet(LSY,{})};queue=lsGet(LQ,[]);setU={...setU,...lsGet(LSU,{})};
 paintMonth();show(["tx","chart","note","set"].includes(location.hash.slice(1))?location.hash.slice(1):"dash");
+if(syncOn())syncNow();
 
 const norm=s=>{const arr=Array.isArray(s)?s:(s&&s.docs)||[];
   return arr.map(d=>{const v=typeof d.data==="function"?d.data():(d.data||d);return v&&typeof v==="object"?{...v,id:v.id||d.id}:null}).filter(Boolean)};
