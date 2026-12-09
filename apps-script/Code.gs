@@ -375,3 +375,101 @@ function writeBudgets_() {
   var outCats = CAT_OUT.filter(function (c) { return c !== SAVE; });
   sh.getRange(4, 7, outCats.length, 1).setValues(outCats.map(function (c) { return [b[c] || '']; }));
 }
+
+/* ================================================================
+ * ให้ยอดใน แอพ_รายการ ตรงกับแท็บรายเดือนเดิม (ธ.ค. 2568 – พ.ย. 2569)
+ * รันครั้งเดียว: เลือกฟังก์ชัน matchMonthTabs แล้วกด เรียกใช้
+ * - หมวดที่รายการตรงกับแท็บรายเดือนอยู่แล้ว: เก็บไว้ตามเดิม
+ * - หมวดที่ไม่ตรง: แทนด้วยยอดรวมจากแท็บรายเดือน 1 รายการ (รายละเอียดเดิมอยู่ในโน้ต)
+ * - สำรอง แอพ_รายการ ไว้ก่อนเสมอ
+ * - ดึง "สรุปประจำเดือน" และ "เงินเก็บประจำเดือน" มาใส่ แอพ_บันทึก ด้วย
+ * ================================================================ */
+var MONTH_TABS = {
+  'ธันวา2568': '2025-12', 'มกราคม2569': '2026-01', 'กุมภาพันธ์2569': '2026-02', 'มีนาคม2569': '2026-03',
+  'สิงหาคม69': '2026-08', 'กันยายน69': '2026-09', 'คุลาคม69': '2026-10', 'ตุลาคม69': '2026-10', 'พฤศจิกายน69': '2026-11'
+};
+function readMonthTab_(sh) {
+  var v = sh.getDataRange().getValues(), out = { 'in': {}, out: {} };
+  for (var r = 0; r < v.length; r++) for (var c = 0; c < v[r].length - 1; c++) {
+    if (String(v[r][c]).trim() !== 'หมวดหมู่') continue;
+    var first = String((v[r + 1] || [])[c] || '').trim(), t = CAT_IN.indexOf(first) >= 0 && first !== 'อื่นๆ' ? 'in' : 'out';
+    for (var k = r + 1; k < v.length; k++) {
+      var cat = String(v[k][c] || '').trim(); if (!cat) break;
+      out[t][cat] = Math.round((+String(v[k][c + 1]).replace(/[,฿\s]/g, '') || 0) * 100) / 100;
+    }
+  }
+  return out;
+}
+/* pure planner (tested separately): which item ids to delete and which totals to add */
+function planMatch_(items, targets, tabName, month, now) {
+  var del = [], add = [], log = [];
+  var mine = items.filter(function (x) { return x.d.slice(0, 7) === month; });
+  var keys = {};
+  ['in', 'out'].forEach(function (t) { Object.keys(targets[t]).forEach(function (c) { keys[t + '|' + c] = 1; }); });
+  mine.forEach(function (x) { keys[x.t + '|' + x.c] = 1; });
+  Object.keys(keys).forEach(function (k) {
+    var t = k.split('|')[0], c = k.slice(t.length + 1);
+    var tg = (targets[t] && targets[t][c]) || 0;
+    var group = mine.filter(function (x) { return x.t === t && x.c === c; });
+    var cur = Math.round(group.reduce(function (s, x) { return s + (x.w ? -x.a : x.a); }, 0) * 100) / 100;
+    if (Math.abs(cur - tg) < 0.005) return;
+    group.forEach(function (x) { del.push(x.id); });
+    if (tg > 0) {
+      var notes = group.map(function (x) { return (x.n || x.c) + ' ' + x.a; }).join(', ');
+      var last = group.reduce(function (d, x) { return x.d > d ? x.d : d; }, month + '-01');
+      add.push({ id: 'tab-' + month + '-' + t + '-' + c, d: last, t: t, c: c, a: tg,
+                 n: 'ยอดรวมจากแท็บ ' + tabName + (notes ? ' (เดิม: ' + notes + ')' : ''), u: now });
+    }
+    log.push(month + ' ' + c + ': ' + cur + ' → ' + tg);
+  });
+  return { del: del, add: add, log: log };
+}
+function matchMonthTabs() {
+  var ss = ss_(), it = ss.getSheetByName(T_ITEMS);
+  var stamp = Utilities.formatDate(new Date(), tz_(), 'yyyyMMdd-HHmm');
+  it.copyTo(ss).setName('แอพ_รายการ_สำรอง_' + stamp);
+  var items = readItems_(), now = Date.now(), delIds = {}, adds = [], log = [];
+  Object.keys(MONTH_TABS).forEach(function (name) {
+    var sh = ss.getSheetByName(name); if (!sh) return;
+    var plan = planMatch_(items.filter(function (x) { return !delIds[x.id]; }), readMonthTab_(sh), name, MONTH_TABS[name], now);
+    plan.del.forEach(function (id) { delIds[id] = 1; });
+    adds = adds.concat(plan.add); log = log.concat(plan.log);
+  });
+  var rows = items.filter(function (x) { return delIds[x.id]; }).map(function (x) { return x.row; }).sort(function (a, b) { return b - a; });
+  rows.forEach(function (r) { it.deleteRow(r); });
+  if (adds.length) it.getRange(it.getLastRow() + 1, 1, adds.length, H_ITEMS.length).setValues(adds.map(itemRow_));
+  it.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
+  var nn = importMonthNotes_();
+  var msg = 'ปรับให้ตรงแท็บรายเดือนแล้ว\nแทนที่ ' + rows.length + ' รายการ ด้วยยอดรวม ' + adds.length + ' รายการ\nนำบันทึกประจำเดือนเข้า ' + nn + ' เดือน\nสำรองไว้ที่แท็บ แอพ_รายการ_สำรอง_' + stamp + '\n\n' + log.join('\n');
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg.split('\n\n')[0]); } catch (e) {}
+  return msg;
+}
+/* "สรุปประจำเดือน" and "เงินเก็บประจำเดือน" tabs → แอพ_บันทึก */
+function importMonthNotes_() {
+  var ss = ss_(), nt = ss.getSheetByName(T_NOTES), have = {}, merged = {};
+  if (nt.getLastRow() > 1) nt.getRange(2, 1, nt.getLastRow() - 1, 4).getValues().forEach(function (r, i) { have[String(r[0])] = { row: i + 2, s: String(r[1] || ''), v: String(r[2] || '') }; });
+  [['สรุปประจำเดือน', 's'], ['เงินเก็บประจำเดือน', 'v']].forEach(function (p) {
+    var sh = ss.getSheetByName(p[0]); if (!sh) return;
+    sh.getDataRange().getValues().forEach(function (r) {
+      var key = monthKey_(r[0]), text = r.slice(1).map(String).filter(function (x) { return x.trim(); }).join(' ').trim();
+      if (!key || !text) return;
+      merged[key] = merged[key] || { s: '', v: '' };
+      merged[key][p[1]] = (merged[key][p[1]] ? merged[key][p[1]] + ' / ' : '') + text;
+    });
+  });
+  var n = 0, now = new Date();
+  Object.keys(merged).forEach(function (k) {
+    var h = have[k], s = merged[k].s, v = merged[k].v;
+    if (h) { if (!h.s && s || !h.v && v) { nt.getRange(h.row, 2, 1, 3).setValues([[h.s || s, h.v || v, now]]); n++; } }
+    else { nt.appendRow([k, s, v, now]); n++; }
+  });
+  return n;
+}
+function monthKey_(v) {
+  if (v instanceof Date) { var d = fixDate_(v); return d.getFullYear() + '-' + pad_(d.getMonth() + 1); }
+  var m = String(v || '').match(/(\d{1,2})\s*\/\s*(\d{2,4})/); if (!m) return '';
+  var y = +m[2]; if (y < 100) y += 2500; if (y > 2400) y -= 543;
+  var mo = +m[1]; if (mo < 1 || mo > 12) return '';
+  return y + '-' + pad_(mo);
+}
