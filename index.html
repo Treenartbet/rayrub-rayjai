@@ -827,8 +827,8 @@ function touchSet(k){setU[k]=Date.now();lsSet(LSU,setU);scheduleSync()}
 function scheduleSync(){if(!syncOn())return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,800)}
 function toWire(x){const o={...x};if(o.j){o.jn=jarName(o.j)}delete o.j;return o}
 function jarIdByName(name){if(!name)return "";let g=goals.find(g=>g.name===name);if(!g){g={id:uid(),name,target:0};goals.push(g);lsSet(LG,goals)}return g.id}
-async function syncNow(){
-  if(!syncOn()||syncing)return;syncing=true;paintSync("กำลังซิงค์…");
+async function syncNow(manual){
+  if(!syncOn()||syncing)return;syncing=true;if(manual===true||!sync.last)paintSync("กำลังซิงค์…");
   const sent=queue.slice();
   const body={key:sync.key,ops:sent.map(q=>q.op==="del"?{op:"del",id:q.id}:{op:"up",item:toWire(q.item)}),
     notes,settings:{budget:{v:budgets,u:setU.budget},rec:{v:rec,u:setU.rec},goals:{v:goals,u:setU.goals}}};
@@ -865,7 +865,7 @@ function paintSync(msg){
     :`<span class="sync-dot" style="background:var(--in)"></span>ซิงค์ล่าสุด ${t?pad(t.getHours())+":"+pad(t.getMinutes())+" น.":"—"}${queue.length?` · รอส่ง ${queue.length} รายการ`:" · ข้อมูลตรงกับชีตแล้ว"}`;
 }
 $("syGo").onclick=()=>{
-  if(syncOn())return syncNow();
+  if(syncOn())return syncNow(true);
   const url=$("syUrl").value.trim(),key=$("syKey").value.trim();
   if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url))return toast("ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/");
   if(!key)return toast("ใส่รหัสซิงค์ด้วย");
@@ -1035,7 +1035,7 @@ $("copyCsv").onclick=async()=>{
 if(location.protocol==="https:"&&"serviceWorker" in navigator&&(/github\.io$/.test(location.hostname)||(!window.Capacitor&&!/claude/.test(location.hostname)))){try{navigator.serviceWorker.register("sw.js").catch(()=>{})}catch(e){}}
 
 /* ---------- versions & updates ---------- */
-const WEB_BUILD="16";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
+const WEB_BUILD="17";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
 let nativeBuild=null;
 async function checkUpdate(manual){
   const App=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App;
