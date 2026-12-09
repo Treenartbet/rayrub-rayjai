@@ -206,6 +206,20 @@ h2.sec span{color:var(--ink)}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--soft);padding:4px;border-radius:14px;margin-bottom:12px}
 .modes button{height:42px;border:0;border-radius:11px;background:transparent;font-weight:600;color:var(--mute);font-size:15px}
 .modes button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.rk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:14px}
+.rk div{padding:10px 12px;border-left:1px solid var(--line);border-top:1px solid var(--line)}
+.rk div:nth-child(3n+1){border-left:0}.rk div:nth-child(-n+3){border-top:0}
+.rk span{display:block;font-size:12px;color:var(--mute)}.rk b{font-size:16px}
+.rt{width:100%;border-collapse:collapse;font-size:15px}
+.rt th{font-size:12px;font-weight:500;color:var(--mute);text-align:start;padding:8px 12px;border-top:1px solid var(--line);background:var(--soft)}
+.rt td{padding:10px 12px;border-top:1px solid var(--line)}
+.rt th:not(:first-child),.rt td:not(:first-child){text-align:right;white-space:nowrap}
+.rt tr[data-c]{cursor:pointer}
+.rt td:first-child{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.rt tr.zero td{color:var(--mute)}
+.rt tr.tot td{font-weight:700;background:var(--soft)}
+.rt .ch{font-size:12px}.rt .ch.up{color:var(--out)}.rt .ch.dn{color:var(--in)}
+@media(max-width:380px){.rt .hc{display:none}}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;padding:12px}
 .cal .wd{font-size:11px;color:var(--mute);text-align:center;padding-bottom:2px}
 .cal button{aspect-ratio:1/1;border:0;border-radius:8px;background:var(--soft);font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;padding:0;color:var(--ink)}
@@ -214,7 +228,7 @@ h2.sec span{color:var(--ink)}
 .tip{font-size:12px;color:var(--mute);text-align:center;margin-top:4px}
 </style>
 <section id="v-chart" hidden>
-  <div class="modes" role="tablist" aria-label="มุมมองกราฟ"><button data-mode="month" aria-selected="true">เดือนนี้</button><button data-mode="trend" aria-selected="false">เทียบรายเดือน</button></div>
+  <div class="modes" role="tablist" aria-label="มุมมองรายงาน"><button data-mode="month" aria-selected="true">สรุปเดือนนี้</button><button data-mode="trend" aria-selected="false">เทียบรายเดือน</button></div>
   <div id="chMonth">
   <h2 class="sec" style="margin-top:4px">กระแสเงินสด <span id="cfLab"></span></h2>
   <div class="card"><div class="ch">
@@ -234,10 +248,17 @@ h2.sec span{color:var(--ink)}
   </div>
   </div>
   <div id="chMonth2">
-  <h2 class="sec">สัดส่วนรายจ่าย <span id="dnLab"></span></h2>
-  <div class="card"><div class="dn" id="dn"></div></div>
-  <h2 class="sec">สัดส่วนรายรับ</h2>
-  <div class="card"><div class="dn" id="dnIn"></div></div>
+  <div class="card rk" id="rKpi"></div>
+
+  <h2 class="sec">รายจ่ายตามหมวด <span class="num" id="rOutTot"></span></h2>
+  <div class="card"><div class="dn" id="dn"></div><table class="rt" id="rOut"></table></div>
+
+  <h2 class="sec">รายรับตามหมวด <span class="num" id="rInTot"></span></h2>
+  <div class="card"><div class="dn" id="dnIn"></div><table class="rt" id="rIn"></table></div>
+
+  <h2 class="sec">จ่ายก้อนใหญ่สุดของเดือน</h2>
+  <div class="card" id="rBig"></div>
+  <p class="tip" style="margin-top:8px">แตะหมวดหรือรายการเพื่อดูรายละเอียดและแก้ไข · <span id="dnLab"></span></p>
 
   </div>
 </section>
@@ -338,7 +359,7 @@ h2.sec span{color:var(--ink)}
 <nav class="tabs" role="tablist">
   <button role="tab" data-v="dash" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>ภาพรวม</button>
   <button role="tab" data-v="tx" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>รายการ</button>
-  <button role="tab" data-v="chart" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>กราฟ</button>
+  <button role="tab" data-v="chart" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>รายเดือน</button>
   <button role="tab" data-v="note" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h5"/></svg>บันทึก</button>
   <button role="tab" data-v="set" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>ตั้งค่า</button>
 </nav>
@@ -721,7 +742,7 @@ function donut(el,t,rows,total){
   if(!total){el.innerHTML=`<div class="empty" style="grid-column:1/-1">ยังไม่มี${t==="in"?"รายรับ":"รายจ่าย"}ในเดือนนี้</div>`;return}
   const R=15.9155;let off=0;
   const arcs=rows.map(([c,v])=>{const p=v/total*100;const a=`<circle r="${R}" cx="21" cy="21" fill="none" stroke="${color(t,c)}" stroke-width="7" stroke-dasharray="${p} ${100-p}" stroke-dashoffset="${-off}"/>`;off+=p;return a}).join("");
-  el.innerHTML=`<svg viewBox="0 0 42 42" role="img" aria-label="สัดส่วน${t==="in"?"รายรับ":"รายจ่าย"}">${arcs}</svg><div class="dleg">${rows.map(([c,v])=>`<div><i class="dot" style="background:${color(t,c)}"></i><b>${esc(c)}</b><span class="num">${Math.round(v/total*100)}%</span></div>`).join("")}</div>`;
+  el.innerHTML=`<svg viewBox="0 0 42 42" role="img" aria-label="สัดส่วน${t==="in"?"รายรับ":"รายจ่าย"}">${arcs}</svg><div class="dleg">${rows.slice(0,4).map(([c,v])=>`<div><i class="dot" style="background:${color(t,c)}"></i><b>${esc(c)}</b><span class="num">${Math.round(v/total*100)}%</span></div>`).join("")}${rows.length>4?`<div><span>อีก ${rows.length-4} หมวดในตาราง</span></div>`:""}</div>`;
 }
 let chMode="month";
 document.querySelectorAll(".modes button").forEach(b=>b.onclick=()=>{chMode=b.dataset.mode;document.querySelectorAll(".modes button").forEach(x=>x.setAttribute("aria-selected",x===b));renderChart()});
@@ -747,13 +768,40 @@ function renderChart(){
   $("chMonth").hidden=$("chMonth2").hidden=chMode!=="month";$("chTrend").hidden=chMode!=="trend";
   if(chMode==="trend"){drawBars();return}
   drawCash();
-  const mon=ofMonth();
-  const orows=CATS.out.filter(([c])=>c!==SAVE).map(([c])=>[c,sumOf(mon,"out",c)]);
-  donut($("dn"),"out",orows,orows.reduce((s,r)=>s+r[1],0));
+  const mon=ofMonth(),prev=all().filter(x=>x.d.startsWith(prevKey()));
+  const tin=sumOf(mon,"in"),tsave=sumOf(mon,"out",SAVE),tout=sumOf(mon,"out")-tsave,bal=tin-tout-tsave;
+  /* KPIs */
+  const t=new Date(),dim=new Date(view.getFullYear(),view.getMonth()+1,0).getDate(),days=isCurMonth()?t.getDate():dim;
+  const pout=sumOf(prev,"out")-sumOf(prev,"out",SAVE),chg=pout?Math.round((tout-pout)/pout*100):null;
+  const k=[["อัตราการออม",tin?Math.round(tsave/tin*100)+"%":"—"],["ใช้จ่ายจริง/รายรับ",tin?Math.round(tout/tin*100)+"%":"—"],["คงเหลือ",(bal<0?"-":"")+fmt(Math.abs(bal))],
+    ["เฉลี่ยใช้ต่อวัน",fmt(Math.round(tout/Math.max(1,days)))],["เทียบเดือนก่อน",chg===null?"—":(chg>0?"↑":"↓")+Math.abs(chg)+"%"],["จำนวนรายการ",mon.length+" รายการ"]];
+  $("rKpi").innerHTML=k.map(([a,b])=>`<div><span>${a}</span><b class="num">${b}</b></div>`).join("");
+  /* category tables: every category, with share and change vs last month */
+  const table=(t,rows,total,pv)=>{
+    const max=Math.max(...rows.map(r=>r[1]),1);
+    return `<tr><th>หมวดหมู่</th><th>จำนวน</th><th>%</th><th class="hc">เทียบเดือนก่อน</th></tr>`+rows.map(([c,v])=>{
+      const p=pv[c]||0,d=p?Math.round((v-p)/p*100):null,bad=t==="out"?d>0:d<0;
+      const a=v?0.12+v/max*.5:0,bg=v?(t==="in"?`rgba(52,168,83,${a.toFixed(2)})`:`rgba(229,69,60,${a.toFixed(2)})`):"transparent";
+      return `<tr data-t="${t}" data-c="${esc(c)}" class="${v?"":"zero"}"><td><i class="dot" style="background:${color(t,c)}"></i>${esc(c)}</td><td class="num" style="background:${bg}">${fmt(v)}</td><td class="num">${total?Math.round(v/total*100)+"%":"—"}</td><td class="hc"><span class="ch ${d===null||d===0?"":bad?"up":"dn"}">${d===null?(v?"ใหม่":"—"):d===0?"เท่าเดิม":(d>0?"↑":"↓")+Math.abs(d)+"%"}</span></td></tr>`}).join("")+
+      `<tr class="tot"><td>รวม</td><td class="num">${fmt(total)}</td><td class="num">${total?"100%":"—"}</td><td class="hc"></td></tr>`};
+  const orows=CATS.out.map(([c])=>[c,c===SAVE?tsave:sumOf(mon,"out",c)]);
+  const ospend=orows.filter(r=>r[0]!==SAVE);
+  donut($("dn"),"out",ospend,tout);
+  const pvOut={};CATS.out.forEach(([c])=>pvOut[c]=sumOf(prev,"out",c));
+  $("rOut").innerHTML=table("out",orows,tout+tsave,pvOut);
+  $("rOutTot").textContent=fmt(tout)+(tsave?" + เก็บ "+fmt(tsave):"");
   const irows=CATS.in.map(([c])=>[c,sumOf(mon,"in",c)]);
-  donut($("dnIn"),"in",irows,irows.reduce((s,r)=>s+r[1],0));
+  donut($("dnIn"),"in",irows,tin);
+  const pvIn={};CATS.in.forEach(([c])=>pvIn[c]=sumOf(prev,"in",c));
+  $("rIn").innerHTML=table("in",irows,tin,pvIn);
+  $("rInTot").textContent=fmt(tin);
+  /* biggest expenses */
+  const big=mon.filter(x=>x.t==="out"&&x.c!==SAVE).sort((a,b)=>b.a-a.a).slice(0,5);
+  $("rBig").innerHTML=big.length?big.map(x=>`<button class="tx" data-id="${esc(x.id)}"><i class="dot" style="background:${color(x.t,x.c)}"></i><span><b>${esc(x.n||x.c)}</b><small>${esc(x.c)} · ${dayLab(x.d)}</small></span><span class="a num out">−${fmt(x.a)}</span></button>`).join(""):`<div class="empty">ยังไม่มีรายจ่ายเดือนนี้</div>`;
   $("dnLab").textContent=MONS[view.getMonth()]+" "+(view.getFullYear()+543);
 }
+for(const id of ["rOut","rIn"])$(id).addEventListener("click",e=>{const r=e.target.closest("tr[data-c]");if(r)openCat(r.dataset.t,r.dataset.c)});
+$("rBig").onclick=e=>{const r=e.target.closest(".tx");if(!r)return;if(demo)return toast("นี่คือข้อมูลตัวอย่าง ลองเพิ่มรายการของคุณเอง");openForm(items.find(x=>x.id===r.dataset.id))};
 
 
 /* ---------- notes ---------- */
@@ -1035,7 +1083,7 @@ $("copyCsv").onclick=async()=>{
 if(location.protocol==="https:"&&"serviceWorker" in navigator&&(/github\.io$/.test(location.hostname)||(!window.Capacitor&&!/claude/.test(location.hostname)))){try{navigator.serviceWorker.register("sw.js").catch(()=>{})}catch(e){}}
 
 /* ---------- versions & updates ---------- */
-const WEB_BUILD="17";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
+const WEB_BUILD="18";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
 let nativeBuild=null;
 async function checkUpdate(manual){
   const App=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App;
