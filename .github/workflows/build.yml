@@ -33,6 +33,12 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Version number for this APK
+        run: |
+          V=$(cat native-version.txt)
+          sed -i "s/versionCode [0-9]*/versionCode $V/; s/versionName \"[^\"]*\"/versionName \"1.$V\"/" android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
+
       - name: App icon
         run: |
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
@@ -71,6 +77,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Stamp build number and write version.json
+        run: |
+          sed -i "s/__BUILD__/${{ github.run_number }}/" www/index.html
+          echo "{\"web\":\"${{ github.run_number }}\",\"native\":$(cat native-version.txt),\"note\":\"$(cat native-note.txt 2>/dev/null || echo ดาวน์โหลดแล้วกดอัปเดต ข้อมูลไม่หาย)\"}" > www/version.json
+          cat www/version.json
       - name: Publish website to gh-pages branch
         uses: JamesIves/github-pages-deploy-action@v4
         with:

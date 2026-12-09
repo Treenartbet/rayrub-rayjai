@@ -2,5 +2,11 @@
   "appId": "com.treenartbet.rayrubrayjai",
   "appName": "รายรับ-รายจ่าย",
   "webDir": "www",
-  "android": { "backgroundColor": "#121212" }
+  "android": {
+    "backgroundColor": "#121212"
+  },
+  "server": {
+    "url": "https://treenartbet.github.io/rayrub-rayjai/",
+    "errorPath": "offline.html"
+  }
 }

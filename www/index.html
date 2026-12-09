@@ -90,6 +90,11 @@ h2.sec span{color:var(--ink)}
 .crow .bar{grid-column:2/5;height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin-top:6px}
 .crow .bar i{display:block;height:100%;border-radius:3px}
 .daily{font-size:15px;font-weight:500;margin:-8px 0 12px}
+.updb{margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--yel);color:#1d1d1b;font-size:14px}
+.updb b{display:block;font-size:15px}
+.updb .row2{display:flex;gap:8px;margin-top:10px}
+.updb a,.updb button{flex:1;height:42px;border-radius:10px;border:1px solid rgba(0,0,0,.2);background:#fff;color:#1d1d1b;font-weight:700;font-size:14px;display:grid;place-items:center;text-decoration:none}
+.updb button{background:transparent}
 .recb{margin-top:12px;padding:12px 14px;border-radius:14px;background:light-dark(#e8f0fe,#1c2a40);font-size:14px}
 .recb b{display:block;font-size:15px;margin-bottom:2px}
 .recb .row2{display:flex;gap:8px;margin-top:10px}
@@ -125,6 +130,7 @@ h2.sec span{color:var(--ink)}
     <div class="splitL" id="splitL"></div>
   </div>
   <p class="demo" id="demo" hidden>กำลังแสดงข้อมูลตัวอย่าง จะหายไปเมื่อคุณเพิ่มรายการแรก</p>
+  <div class="updb" id="updb" hidden></div>
   <div class="recb" id="recb" hidden></div>
   <div class="over" id="over" hidden></div>
 
@@ -307,6 +313,9 @@ h2.sec span{color:var(--ink)}
       <div class="row2" style="margin-top:8px"><button class="btn" id="bkIn">กู้คืนจากข้อความ</button></div>
     </details>
   </div></div>
+
+  <h2 class="sec">เวอร์ชัน</h2>
+  <div class="card"><div class="bk"><p id="verInfo">—</p><div class="row2"><button class="btn" id="verChk">เช็กอัปเดต</button></div></div></div>
 
   <h2 class="sec">ส่งออก</h2>
   <div class="card"><div class="bk">
@@ -815,7 +824,7 @@ const rerender=()=>{paintMonth();render()};
 
 /* ---------- sync with Google Sheets (Apps Script web app) ---------- */
 function touchSet(k){setU[k]=Date.now();lsSet(LSU,setU);scheduleSync()}
-function scheduleSync(){if(!syncOn())return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,1500)}
+function scheduleSync(){if(!syncOn())return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,800)}
 function toWire(x){const o={...x};if(o.j){o.jn=jarName(o.j)}delete o.j;return o}
 function jarIdByName(name){if(!name)return "";let g=goals.find(g=>g.name===name);if(!g){g={id:uid(),name,target:0};goals.push(g);lsSet(LG,goals)}return g.id}
 async function syncNow(){
@@ -868,7 +877,7 @@ $("syGo").onclick=()=>{
 };
 $("syOff").onclick=()=>{sync={url:"",key:"",last:0,err:""};queue=[];lsSet(LSY,sync);lsSet(LQ,queue);paintSync();toast("ยกเลิกการเชื่อมแล้ว ข้อมูลในเครื่องยังอยู่ครบ")};
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&syncOn())syncNow()});
-setInterval(()=>{if(syncOn()&&document.visibilityState==="visible")syncNow()},180000);
+setInterval(()=>{if(syncOn()&&document.visibilityState==="visible"&&!syncing)syncNow()},20000);
 
 /* ---------- storage ---------- */
 function enqueue(op){if(!syncOn())return;queue=queue.filter(q=>q.id!==op.id);queue.push(op);lsSet(LQ,queue);scheduleSync()}
@@ -1023,13 +1032,37 @@ $("bkIn").onclick=()=>restore($("bkText").value);
 $("copyCsv").onclick=async()=>{
   const rows=[["วันที่","ประเภท","หมวดหมู่","จำนวนเงิน","รายละเอียด"]].concat([...items].sort((a,b)=>a.d.localeCompare(b.d)).map(x=>[thd(x.d),x.t==="in"?"รายรับ":x.w?"ถอนเงินเก็บ":"รายจ่าย",x.c,x.w?-x.a:x.a,[(x.n||"").replace(/[\t\n]/g," "),x.j?jarName(x.j):""].filter(Boolean).join(" · ")]));
   try{await navigator.clipboard.writeText(rows.map(r=>r.join("\t")).join("\n"));toast("คัดลอกแล้ว วางในแท็บ Transaction ได้เลย")}catch(e){toast("คัดลอกไม่ได้ในหน้านี้")}};
-if(location.hostname&&!/claude/.test(location.hostname)&&location.protocol==="https:"&&"serviceWorker" in navigator&&!window.Capacitor){try{navigator.serviceWorker.register("sw.js").catch(()=>{})}catch(e){}}
+if(location.protocol==="https:"&&"serviceWorker" in navigator&&(/github\.io$/.test(location.hostname)||(!window.Capacitor&&!/claude/.test(location.hostname)))){try{navigator.serviceWorker.register("sw.js").catch(()=>{})}catch(e){}}
+
+/* ---------- versions & updates ---------- */
+const WEB_BUILD="__BUILD__";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
+let nativeBuild=null;
+async function checkUpdate(manual){
+  const App=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App;
+  try{if(App&&nativeBuild===null){const i=await App.getInfo();nativeBuild=+i.build||0}}catch(e){}
+  const web=/^\d+$/.test(WEB_BUILD)?"หน้าแอพรุ่นที่ "+WEB_BUILD:"หน้าแอพรุ่นทดสอบ";
+  $("verInfo").textContent=web+(nativeBuild!==null?" · ตัวแอพ (APK) รุ่นที่ "+nativeBuild:"")+(/github\.io$/.test(location.hostname)?" · อัปเดตอัตโนมัติเมื่อเปิดแอพ":"");
+  if(!/github\.io$/.test(location.hostname)){if(manual)toast("เช็กอัปเดตได้ในแอพที่ติดตั้งในมือถือ");return}
+  try{
+    const v=await (await fetch("version.json?"+Date.now(),{cache:"no-store"})).json();
+    if(manual&&String(v.web)!==WEB_BUILD){toast("มีหน้าแอพรุ่นใหม่ กำลังโหลด…");setTimeout(()=>location.reload(),800);return}
+    const need=nativeBuild!==null&&+v.native>nativeBuild;
+    const snooze=+lsGet("rrj-updsnooze",0);
+    if(need&&(manual||Date.now()>snooze)){
+      $("updb").hidden=false;
+      $("updb").innerHTML=`<b>มีตัวแอพเวอร์ชันใหม่ ต้องติดตั้งเพิ่ม</b>${esc(v.note||"ดาวน์โหลดแล้วกดอัปเดต ข้อมูลไม่หาย")}<div class="row2"><a href="${APK_URL}" target="_blank" rel="noopener">อัปเดตเลย</a><button id="updLater">ไว้ทีหลัง</button></div>`;
+      $("updLater").onclick=()=>{$("updb").hidden=true;lsSet("rrj-updsnooze",Date.now()+86400000)};
+    }else if(manual)toast(need?"มีตัวแอพเวอร์ชันใหม่":"ใช้เวอร์ชันล่าสุดอยู่แล้ว");
+  }catch(e){if(manual)toast("เช็กอัปเดตไม่ได้ ไม่มีอินเทอร์เน็ต")}
+}
+$("verChk").onclick=()=>checkUpdate(true);
 
 /* ---------- start ---------- */
 items=lsGet(LS,[]).filter(x=>x&&x.d&&x.c);notes=lsGet(LN,{});budgets=lsGet(LB,{});rec=lsGet(LR,[]);goals=lsGet(LG,[]);recSkip=lsGet(LK,{});demo=!items.length;
 sync={...sync,...lsGet(LSY,{})};queue=lsGet(LQ,[]);setU={...setU,...lsGet(LSU,{})};
 paintMonth();show(["tx","chart","note","set"].includes(location.hash.slice(1))?location.hash.slice(1):"dash");
 if(syncOn())syncNow();
+checkUpdate(false);
 
 const norm=s=>{const arr=Array.isArray(s)?s:(s&&s.docs)||[];
   return arr.map(d=>{const v=typeof d.data==="function"?d.data():(d.data||d);return v&&typeof v==="object"?{...v,id:v.id||d.id}:null}).filter(Boolean)};
