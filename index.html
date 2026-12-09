@@ -233,8 +233,6 @@ h2.sec span{color:var(--ink)}
   <h2 class="sec">สัดส่วนรายรับ</h2>
   <div class="card"><div class="dn" id="dnIn"></div></div>
 
-  <h2 class="sec">ปฏิทินรายจ่าย <span id="calLab"></span></h2>
-  <div class="card"><div class="cal" id="cal"></div><p class="tip" style="padding:0 14px 12px">ช่องสีเข้ม = วันที่ใช้เงินเยอะ (ไม่รวมเงินเก็บ) · แตะวันเพื่อดูรายการ</p></div>
   </div>
 </section>
 
@@ -746,19 +744,8 @@ function renderChart(){
   const irows=CATS.in.map(([c])=>[c,sumOf(mon,"in",c)]);
   donut($("dnIn"),"in",irows,irows.reduce((s,r)=>s+r[1],0));
   $("dnLab").textContent=MONS[view.getMonth()]+" "+(view.getFullYear()+543);
-  renderCal();
 }
-function renderCal(){
-  const y=view.getFullYear(),m=view.getMonth(),dim=new Date(y,m+1,0).getDate(),first=new Date(y,m,1).getDay(),mon=ofMonth(),tk=ymd(new Date());
-  const day={};mon.filter(x=>x.t==="out"&&x.c!==SAVE).forEach(x=>day[x.d]=(day[x.d]||0)+x.a);
-  const mx=Math.max(...Object.values(day),1);
-  let h=["อา","จ","อ","พ","พฤ","ศ","ส"].map(d=>`<div class="wd">${d}</div>`).join("")+"<div></div>".repeat(first);
-  for(let d=1;d<=dim;d++){const k=mkey()+"-"+pad(d),v=day[k]||0,a=v?0.18+0.82*(v/mx):0;
-    h+=`<button class="${k===tk?"today":""}" data-d="${k}" style="${v?`background:rgba(229,69,60,${a.toFixed(2)});color:${a>.55?"#fff":"inherit"}`:""}" aria-label="${d} ${MONS[m]} ใช้ไป ${fmt(v)}">${d}${v?`<small>${kfmt(v)}</small>`:""}</button>`}
-  $("cal").innerHTML=h;$("calLab").textContent=MONS[m]+" "+(y+543);
-}
-$("cal").onclick=e=>{const b=e.target.closest("[data-d]");if(!b)return;$("scope").value="m";$("q").value="";$("fcat").value="";$("ftype").value="all";show("tx");
-  const el=document.querySelector(`.dh[data-d="${b.dataset.d}"]`);if(el)el.scrollIntoView({block:"start"});else toast("ไม่มีรายการวันนี้")};
+
 
 /* ---------- notes ---------- */
 function renderNote(){
