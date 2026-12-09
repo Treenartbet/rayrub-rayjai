@@ -197,6 +197,9 @@ h2.sec span{color:var(--ink)}
 .dleg{display:grid;gap:6px;font-size:14px}
 .dleg div{display:flex;gap:8px;align-items:center}.dleg b{font-weight:500;flex:1}.dleg span{color:var(--mute)}
 @media(max-width:370px){.dn{grid-template-columns:1fr;justify-items:center}.dleg{width:100%}}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--soft);padding:4px;border-radius:14px;margin-bottom:12px}
+.modes button{height:42px;border:0;border-radius:11px;background:transparent;font-weight:600;color:var(--mute);font-size:15px}
+.modes button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.15)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;padding:12px}
 .cal .wd{font-size:11px;color:var(--mute);text-align:center;padding-bottom:2px}
 .cal button{aspect-ratio:1/1;border:0;border-radius:8px;background:var(--soft);font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;padding:0;color:var(--ink)}
@@ -205,6 +208,15 @@ h2.sec span{color:var(--ink)}
 .tip{font-size:12px;color:var(--mute);text-align:center;margin-top:4px}
 </style>
 <section id="v-chart" hidden>
+  <div class="modes" role="tablist" aria-label="มุมมองกราฟ"><button data-mode="month" aria-selected="true">เดือนนี้</button><button data-mode="trend" aria-selected="false">เทียบรายเดือน</button></div>
+  <div id="chMonth">
+  <h2 class="sec" style="margin-top:4px">กระแสเงินสด <span id="cfLab"></span></h2>
+  <div class="card"><div class="ch">
+    <div class="fig" id="cfFig" style="height:260px"><svg id="cfSvg" role="img" aria-label="กราฟแท่งรายรับ รายจ่าย เงินเก็บ ของเดือนที่เลือก"></svg></div>
+    <p class="tip" id="cfNote"></p>
+  </div></div>
+  </div>
+  <div id="chTrend" hidden>
   <h2 class="sec" style="margin-top:4px;align-items:center">เปรียบเทียบแต่ละเดือน <span class="seg" role="group" aria-label="ช่วงเวลา"><button data-n="6" aria-pressed="true">6 เดือน</button><button data-n="12" aria-pressed="false">12 เดือน</button></span></h2>
   <div class="card">
     <div class="ch">
@@ -214,6 +226,8 @@ h2.sec span{color:var(--ink)}
     </div>
     <div class="kpi"><div><span>เฉลี่ย/เดือน</span><b class="num" id="kAvg"></b></div><div><span>ใช้มากสุด</span><b class="num" id="kMax"></b></div><div><span>ใช้น้อยสุด</span><b class="num" id="kMin"></b></div></div>
   </div>
+  </div>
+  <div id="chMonth2">
   <h2 class="sec">สัดส่วนรายจ่าย <span id="dnLab"></span></h2>
   <div class="card"><div class="dn" id="dn"></div></div>
   <h2 class="sec">สัดส่วนรายรับ</h2>
@@ -221,6 +235,7 @@ h2.sec span{color:var(--ink)}
 
   <h2 class="sec">ปฏิทินรายจ่าย <span id="calLab"></span></h2>
   <div class="card"><div class="cal" id="cal"></div><p class="tip" style="padding:0 14px 12px">ช่องสีเข้ม = วันที่ใช้เงินเยอะ (ไม่รวมเงินเก็บ) · แตะวันเพื่อดูรายการ</p></div>
+  </div>
 </section>
 
 <style>
@@ -669,7 +684,7 @@ $("list").onclick=e=>{
 
 /* ---------- charts ---------- */
 let nMonths=6;
-const kfmt=v=>v>=1e6?(v/1e6).toFixed(1)+"M":v>=1000?(v/1000).toFixed(v>=1e4?0:1).replace(/\.0$/,"")+"k":String(Math.round(v));
+const kfmt=v=>v>=1e6?(v/1e6).toFixed(1).replace(/\.0$/,"")+"M":v>=1000?(v/1000).toFixed(1).replace(/\.0$/,"")+"k":String(Math.round(v));
 function monthsBack(n){const r=[];for(let i=n-1;i>=0;i--){const m=new Date(view.getFullYear(),view.getMonth()-i,1);r.push({k:m.getFullYear()+"-"+pad(m.getMonth()+1),m:m.getMonth(),y:m.getFullYear()})}return r}
 function drawBars(){
   const sv=$("barSvg"),W=sv.clientWidth,H=sv.clientHeight;if(!W)return;
@@ -691,8 +706,8 @@ function drawBars(){
     $("kAvg").textContent=fmt(Math.round(avg));$("kMax").innerHTML=`${fmt(hi.out)}<small>${MONS[hi.m]} ${hi.y+543}</small>`;$("kMin").innerHTML=`${fmt(lo.out)}<small>${MONS[lo.m]} ${lo.y+543}</small>`}
   else{$("kAvg").textContent=$("kMax").textContent=$("kMin").textContent="—"}
 }
-const barRO=new ResizeObserver(()=>{if(cur==="chart")drawBars()});barRO.observe($("barFig"));
-$("barSvg").addEventListener("click",e=>{const r=e.target.closest("[data-k]");if(!r)return;const [y,m]=r.dataset.k.split("-").map(Number);view=new Date(y,m-1,1);rerender()});
+const barRO=new ResizeObserver(()=>{if(cur==="chart"&&chMode==="trend")drawBars()});barRO.observe($("barFig"));
+$("barSvg").addEventListener("click",e=>{const r=e.target.closest("[data-k]");if(!r)return;const [y,m]=r.dataset.k.split("-").map(Number);view=new Date(y,m-1,1);chMode="month";document.querySelectorAll(".modes button").forEach(x=>x.setAttribute("aria-selected",x.dataset.mode==="month"));rerender()});
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{nMonths=+b.dataset.n;document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));drawBars()});
 function donut(el,t,rows,total){
   rows=rows.filter(r=>r[1]>0).sort((a,b)=>b[1]-a[1]);
@@ -701,8 +716,30 @@ function donut(el,t,rows,total){
   const arcs=rows.map(([c,v])=>{const p=v/total*100;const a=`<circle r="${R}" cx="21" cy="21" fill="none" stroke="${color(t,c)}" stroke-width="7" stroke-dasharray="${p} ${100-p}" stroke-dashoffset="${-off}"/>`;off+=p;return a}).join("");
   el.innerHTML=`<svg viewBox="0 0 42 42" role="img" aria-label="สัดส่วน${t==="in"?"รายรับ":"รายจ่าย"}">${arcs}</svg><div class="dleg">${rows.map(([c,v])=>`<div><i class="dot" style="background:${color(t,c)}"></i><b>${esc(c)}</b><span class="num">${Math.round(v/total*100)}%</span></div>`).join("")}</div>`;
 }
+let chMode="month";
+document.querySelectorAll(".modes button").forEach(b=>b.onclick=()=>{chMode=b.dataset.mode;document.querySelectorAll(".modes button").forEach(x=>x.setAttribute("aria-selected",x===b));renderChart()});
+function drawCash(){
+  const sv=$("cfSvg"),W=sv.clientWidth,H=sv.clientHeight;if(!W)return;
+  const mon=ofMonth(),tin=sumOf(mon,"in"),tsave=sumOf(mon,"out",SAVE),tout=sumOf(mon,"out")-tsave;
+  const bars=[["รายรับ",tin,"#34a853"],["รายจ่าย",tout,"#e8453c"],["เงินเก็บ",Math.max(0,tsave),"#1a5fd0"]];
+  const raw=Math.max(tin,tout,tsave,1),st=10**Math.floor(Math.log10(raw)),max=[1,2,2.5,5,10].map(f=>f*st).find(v=>v>=raw*1.12)||raw*1.2;
+  const L=46,B=30,T=26,y=v=>T+(H-T-B)*(1-v/max),cw=(W-L)/3,bw=Math.min(84,cw*.55);
+  let g="";
+  for(const f of [0,.25,.5,.75,1]){const yy=y(max*f);g+=`<line x1="${L}" x2="${W}" y1="${yy}" y2="${yy}" stroke="var(--line)"/><text x="${L-6}" y="${yy+4}" text-anchor="end" font-size="11" fill="var(--mute)">${W<380&&f%0.5?"":"฿"+kfmt(max*f)}</text>`}
+  bars.forEach(([lab,v,c],i)=>{const cx=L+cw*i+cw/2,by=y(v);
+    g+=`<rect x="${cx-bw/2}" y="${by}" width="${bw}" height="${Math.max(0,H-B-by)}" rx="4" fill="${c}"/>`;
+    g+=`<text x="${cx}" y="${by-7}" text-anchor="middle" font-size="${W<380?12:14}" font-weight="700" fill="${c}">${fmt(v)}</text>`;
+    g+=`<text x="${cx}" y="${H-8}" text-anchor="middle" font-size="14" fill="var(--ink)">${lab}</text>`});
+  sv.innerHTML=g;
+  const bal=tin-tout-tsave;
+  $("cfNote").textContent=tin||tout||tsave?`คงเหลือ ${bal<0?"-":""}${fmt(Math.abs(bal))} · รายจ่ายรวมเงินเก็บ ${fmt(tout+tsave)}`:"ยังไม่มีข้อมูลเดือนนี้";
+  $("cfLab").textContent=MONS[view.getMonth()]+" "+(view.getFullYear()+543);
+}
+const cfRO=new ResizeObserver(()=>{if(cur==="chart"&&chMode==="month")drawCash()});cfRO.observe($("cfFig"));
 function renderChart(){
-  drawBars();
+  $("chMonth").hidden=$("chMonth2").hidden=chMode!=="month";$("chTrend").hidden=chMode!=="trend";
+  if(chMode==="trend"){drawBars();return}
+  drawCash();
   const mon=ofMonth();
   const orows=CATS.out.filter(([c])=>c!==SAVE).map(([c])=>[c,sumOf(mon,"out",c)]);
   donut($("dn"),"out",orows,orows.reduce((s,r)=>s+r[1],0));
