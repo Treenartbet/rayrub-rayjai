@@ -144,6 +144,11 @@ table.ct{width:100%;border-collapse:collapse;font-size:15px}
 .tx{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center;width:100%;text-align:start;background:transparent;border:0;border-bottom:1px solid var(--line);padding:10px 4px;min-height:60px}
 .pill{font-size:13px;padding:2px 8px;border-radius:6px;font-weight:600;grid-row:span 2}
 .pill.in{background:var(--gH);color:var(--in)}.pill.out{background:var(--rH);color:var(--out)}
+.tx.grp{background:var(--card)}
+.tx.grp .chev{display:inline-block;transition:transform .2s;color:var(--mute);margin-left:4px}
+.tx.grp[aria-expanded=true] .chev{transform:rotate(90deg)}
+.tx.sub{padding-left:22px;min-height:52px;border-left:3px solid var(--yel)}
+.tx.sub .pill{visibility:hidden}
 .tx b{font-weight:600}.tx .det{grid-column:2/4;font-size:14px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tx .a{text-align:right;font-weight:600}.tx .a.in{color:var(--in)}.tx .a.out{color:var(--out)}
 .dh{font-size:13px;color:var(--mute);padding:12px 4px 2px;display:flex;justify-content:space-between;border-bottom:1px solid var(--line)}
@@ -273,6 +278,7 @@ const CATS={
   out:[["ค่าเดินทาง","#4285f4"],["ค่าโทรศัพท์","#a142f4"],["ค่าอาหาร","#fbbc04"],["ค่าของใช้","#e8710a"],["ความบันเทิง","#ff0000"],["ครอบครัว","#46bdc6"],["อื่นๆ","#9aa0a6"],["เงินเก็บ","#f07b72"]]
 };
 const SAVE="เงินเก็บ";
+const GROUP=["ค่าอาหาร","ค่าเดินทาง"];const openGroups=new Set();
 let budgets={};
 const color=(t,c)=>(CATS[t].find(x=>x[0]===c)||["","#9aa0a6"])[1];
 const $=id=>document.getElementById(id);
@@ -361,9 +367,20 @@ function renderTx(){
   const list=(scope==="m"?ofMonth():all()).filter(x=>(ft==="all"||x.t===ft)&&(!fc.value||x.c===fc.value)&&(!q||(x.c+" "+(x.n||"")).toLowerCase().includes(q)))
     .sort((a,b)=>b.d.localeCompare(a.d)||(b.ts||0)-(a.ts||0));
   const g={};list.forEach(x=>(g[x.d]=g[x.d]||[]).push(x));
+  const row=(x,sub)=>`<button class="tx${sub?" sub":""}" data-id="${esc(x.id)}"><span class="pill ${x.t}">${x.t==="in"?"รายรับ":"รายจ่าย"}</span><b>${esc(sub?(x.n||x.c):x.c)}</b><span class="a num ${x.t}">${fmt(x.a)}</span><span class="det">${esc(sub?x.c:(x.n||"—"))}</span></button>`;
+  const grouping=!fc.value&&!q;
   $("list").innerHTML=list.length?Object.keys(g).map(d=>{const net=g[d].reduce((s,x)=>s+(x.t==="in"?x.a:-x.a),0);
-    return `<div class="dh"><span>${thd(d)}</span><span class="num">${net<0?"-":"+"}${fmt(Math.abs(net))}</span></div>`+
-    g[d].map(x=>`<button class="tx" data-id="${esc(x.id)}"><span class="pill ${x.t}">${x.t==="in"?"รายรับ":"รายจ่าย"}</span><b>${esc(x.c)}</b><span class="a num ${x.t}">${fmt(x.a)}</span><span class="det">${esc(x.n||"—")}</span></button>`).join("")}).join("")
+    let html="";const done=new Set();
+    for(const x of g[d]){
+      if(done.has(x))continue;
+      const same=grouping&&x.t==="out"&&GROUP.includes(x.c)?g[d].filter(y=>y.t==="out"&&y.c===x.c):[x];
+      if(same.length<2){html+=row(x);continue}
+      same.forEach(y=>done.add(y));
+      const key=d+"|"+x.c,open=openGroups.has(key),tot=same.reduce((s,y)=>s+y.a,0);
+      html+=`<button class="tx grp" data-g="${esc(key)}" aria-expanded="${open}"><span class="pill out">รายจ่าย</span><b>${esc(x.c)} · ${same.length} รายการ<span class="chev">&#9656;</span></b><span class="a num out">${fmt(tot)}</span><span class="det">${esc(same.map(y=>y.n||"—").join(", "))}</span></button>`;
+      if(open)html+=same.map(y=>row(y,true)).join("");
+    }
+    return `<div class="dh"><span>${thd(d)}</span><span class="num">${net<0?"-":"+"}${fmt(Math.abs(net))}</span></div>`+html}).join("")
     :`<div class="empty">${q||ft!=="all"||fc.value?"ไม่พบรายการที่ตรงกัน":"ยังไม่มีรายการ กด “+ เพิ่ม” เพื่อเริ่ม"}</div>`;
 }
 
@@ -431,7 +448,8 @@ $("form").onsubmit=e=>{e.preventDefault();
   const d=$("date").value||ymd(new Date()),was=editing;
   const x={id:was?was.id:uid(),t:ftype,a:Math.round(a*100)/100,c:fcat,n:$("note").value.trim(),d,ts:was?was.ts:Date.now()};
   close();const dt=parse(d);view=new Date(dt.getFullYear(),dt.getMonth(),1);upsert(x);toast(was?"แก้ไขแล้ว":"บันทึกแล้ว")};
-$("list").onclick=e=>{const r=e.target.closest(".tx");if(!r)return;if(demo)return toast("นี่คือข้อมูลตัวอย่าง ลองเพิ่มรายการของคุณเอง");open(items.find(x=>x.id===r.dataset.id))};
+$("list").onclick=e=>{const gr=e.target.closest(".grp");if(gr){const k=gr.dataset.g;openGroups.has(k)?openGroups.delete(k):openGroups.add(k);renderTx();return}
+  const r=e.target.closest(".tx");if(!r)return;if(demo)return toast("นี่คือข้อมูลตัวอย่าง ลองเพิ่มรายการของคุณเอง");open(items.find(x=>x.id===r.dataset.id))};
 /* type a category total straight into the dashboard table, like the sheet */
 function setTotal(t,c,val){
   if(demo){demo=false;items=[]}
