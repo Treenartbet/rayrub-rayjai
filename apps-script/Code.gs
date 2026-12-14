@@ -72,7 +72,7 @@ function setup() {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('แอพรายรับรายจ่าย')
     .addItem('แสดงรหัสซิงค์', 'showKey')
-    .addItem('สร้างหน้าภาพรวมใหม่', 'buildDashboard_')
+    .addItem('สร้างหน้าภาพรวมใหม่', 'rebuildDashboard')
     .addToUi();
 }
 function showKey() {
@@ -281,14 +281,25 @@ function importOldTransactions_() {
 }
 
 /* ---------------- dashboard tab with formulas ---------------- */
+function rebuildDashboard() { buildDashboard_(); return 'สร้างหน้า แอพ_ภาพรวม ใหม่แล้ว'; }
+
+/* start / end of the period whose label month is the date in cell `m`
+   รอบเงินเดือน: from the salary date in that month to the day before the next salary (no salary that month → calendar month) */
+function periodStart_(m, D, T, C) {
+  return '=LET(ms,EOMONTH(' + m + ',-1)+1,me,EOMONTH(' + m + ',0),s,MINIFS(' + D + ',' + T + ',"รายรับ",' + C + ',"เงินเดือน",' + D + ',">="&ms,' + D + ',"<="&me),IF(OR($C$3="เดือนปฏิทิน",s=0),ms,s))';
+}
+function periodEnd_(m, D, T, C) {
+  return '=LET(ms,EOMONTH(' + m + ',-1)+1,me,EOMONTH(' + m + ',0),s,MINIFS(' + D + ',' + T + ',"รายรับ",' + C + ',"เงินเดือน",' + D + ',">="&ms,' + D + ',"<="&me),n,MINIFS(' + D + ',' + T + ',"รายรับ",' + C + ',"เงินเดือน",' + D + ',">"&me),IF(OR($C$3="เดือนปฏิทิน",s=0),me,IF(n=0,DATE(2100,1,1),n-1)))';
+}
+
 function buildDashboard_() {
   var ss = ss_(), sh = ss.getSheetByName(T_DASH);
-  if (sh) { sh.getCharts().forEach(function (c) { sh.removeChart(c); }); sh.clear(); sh.clearConditionalFormatRules(); }
+  if (sh) { sh.getCharts().forEach(function (c) { sh.removeChart(c); }); sh.clear(); sh.clearConditionalFormatRules(); sh.getDataRange().setDataValidation(null); try { sh.showColumns(1, sh.getMaxColumns()); } catch (e) {} }
   else sh = ss.insertSheet(T_DASH, 0);
   var I = "'" + T_ITEMS + "'!";
   var D = I + '$B:$B', T = I + '$C:$C', C = I + '$D:$D', A = I + '$E:$E', W = I + '$H:$H';
   var R = function (start, end) { return D + ',">="&' + start + ',' + D + ',"<="&' + end; };
-  var s0 = 'EOMONTH($C$2,-1)+1', s1 = 'EOMONTH($C$2,0)';
+  var s0 = '$L$2', s1 = '$M$2';
 
   sh.setColumnWidths(1, 8, 110); sh.setColumnWidth(2, 140); sh.setColumnWidth(5, 140);
   sh.getRange('B1').setValue('ภาพรวมจากแอพ').setFontSize(16).setFontWeight('bold');
@@ -297,6 +308,15 @@ function buildDashboard_() {
   sh.getRange('C2').setValue(new Date(today.getFullYear(), today.getMonth(), 1)).setNumberFormat('mmmm yyyy')
     .setBackground('#fbbc04').setFontWeight('bold').setFontSize(13)
     .setDataValidation(SpreadsheetApp.newDataValidation().requireDate().build()).setNote('พิมพ์วันที่ใดก็ได้ในเดือนที่อยากดู เช่น 1/11/2026');
+  sh.getRange('B3').setValue('นับแบบ').setFontWeight('bold');
+  sh.getRange('C3').setValue('รอบเงินเดือน').setBackground('#fff2cc')
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['รอบเงินเดือน', 'เดือนปฏิทิน'], true).build())
+    .setNote('รอบเงินเดือน = นับตั้งแต่วันที่เงินเดือนเข้า ถึงวันก่อนเงินเดือนก้อนถัดไป (ตรงกับแอพ)');
+  /* hidden helpers: start/end of the selected period */
+  sh.getRange('L1:M1').setValues([['เริ่ม', 'สิ้นสุด']]);
+  sh.getRange('L2').setFormula(periodStart_('$C$2', D, T, C)).setNumberFormat('dd/mm/yyyy');
+  sh.getRange('M2').setFormula(periodEnd_('$C$2', D, T, C)).setNumberFormat('dd/mm/yyyy');
+  sh.getRange('B9').setFormula('="ช่วง: "&TEXT($L$2,"d/m/yyyy")&" – "&IF($M$2>DATE(2099,1,1),"ปัจจุบัน",TEXT($M$2,"d/m/yyyy"))').setFontColor('#666666');
 
   var inF = 'SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(s0, s1) + ')';
   var allOut = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(s0, s1) + ')';
@@ -340,18 +360,21 @@ function buildDashboard_() {
     sh.getRange(r, 6).setFormula('=SUMIFS(' + A + ',' + T + ',"รายรับ",' + C + ',E' + r + ',' + R(s0, s1) + ')').setNumberFormat('฿#,##0.00');
   });
 
-  /* last 12 months */
-  var mr = 11;
+  /* last 12 periods (below everything else, so nothing overlaps) */
+  var mr = ir + CAT_IN.length + 3;
   sh.getRange(mr, 2, 1, 4).setValues([['12 เดือนล่าสุด', 'รายรับ', 'รายจ่าย', 'เงินเก็บ']]);
   sh.getRange(mr, 2, 1, 4).setFontWeight('bold').setBackground('#fff2cc');
   for (var i = 0; i < 12; i++) {
-    var r = mr + 1 + i, m0 = 'EOMONTH($B' + r + ',-1)+1', m1 = 'EOMONTH($B' + r + ',0)';
+    var r = mr + 1 + i, m0 = '$L' + r, m1 = '$M' + r;
     sh.getRange(r, 2).setFormula('=EDATE($C$2,' + (i - 11) + ')').setNumberFormat('mmm yy');
+    sh.getRange(r, 12).setFormula(periodStart_('$B' + r, D, T, C)).setNumberFormat('dd/mm/yyyy');
+    sh.getRange(r, 13).setFormula(periodEnd_('$B' + r, D, T, C)).setNumberFormat('dd/mm/yyyy');
     sh.getRange(r, 3).setFormula('=SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(m0, m1) + ')');
     sh.getRange(r, 4).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + R(m0, m1) + ')');
     sh.getRange(r, 5).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน",' + R(m0, m1) + ')');
   }
   sh.getRange(mr + 1, 3, 12, 3).setNumberFormat('#,##0');
+  sh.hideColumns(12, 2);
 
   var bar = sh.newChart().asColumnChart().addRange(sh.getRange(mr, 2, 13, 4))
     .setNumHeaders(1).setOption('title', 'รายรับ / รายจ่าย / เงินเก็บ รายเดือน')
@@ -361,9 +384,9 @@ function buildDashboard_() {
   var pie = sh.newChart().asPieChart().addRange(sh.getRange('E3:F' + last)).setNumHeaders(1)
     .setOption('title', 'สัดส่วนรายจ่ายเดือนที่เลือก').setOption('pieHole', 0.5)
     .setOption('colors', ['#4285f4', '#a142f4', '#f9ab00', '#e8710a', '#e8453c', '#12b5cb', '#9aa0a6'])
-    .setPosition(mr + 14, 7, 0, 0).setOption('width', 420).setOption('height', 300).build();
+    .setPosition(mr, 7, 0, 0).setOption('width', 420).setOption('height', 300).build();
   sh.insertChart(pie);
-  sh.setFrozenRows(2);
+  sh.setFrozenRows(3);
   writeBudgets_();
 }
 
