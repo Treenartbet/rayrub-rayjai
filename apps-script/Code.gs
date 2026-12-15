@@ -14,10 +14,13 @@
 
 var SHEET_ID = '1qaBXPZgY-EOu6inEPSlkVOoO5y9eI6hpZqagpV7Fqmc';
 var T_ITEMS = 'แอพ_รายการ', T_DASH = 'แอพ_ภาพรวม', T_NOTES = 'แอพ_บันทึก', T_SET = 'แอพ_ตั้งค่า';
-var H_ITEMS = ['ID', 'วันที่', 'ประเภท', 'หมวดหมู่', 'จำนวนเงิน', 'รายละเอียด', 'กระปุก', 'ฝาก/ถอน', 'แก้ไขล่าสุด'];
+var H_ITEMS = ['ID', 'วันที่', 'ประเภท', 'หมวดหมู่', 'จำนวนเงิน', 'รายละเอียด', 'กระปุก', 'ฝาก/ถอน', 'แก้ไขล่าสุด', 'รายการย่อย', 'ผูกกับ'];
 var H_NOTES = ['เดือน', 'สรุป', 'หมายเหตุเงินเก็บ', 'แก้ไขล่าสุด'];
-var CAT_IN = ['เงินเดือน', 'รายได้เสริม', 'อื่นๆ'];
-var CAT_OUT = ['ค่าเดินทาง', 'ค่าโทรศัพท์', 'ค่าอาหาร', 'ค่าของใช้', 'ความบันเทิง', 'ครอบครัว', 'อื่นๆ', 'เงินเก็บ'];
+var CAT_IN = ['เงินเดือน', 'OT', 'รายได้เสริม', 'อื่นๆ'];
+var CAT_OUT = ['ค่าอาหาร', 'ค่าเดินทาง', 'ที่พัก', 'โทรศัพท์/เน็ต', 'ของใช้', 'ครอบครัว', 'ผ่อน/หนี้',
+               'สมาชิกรายเดือน', 'เติมเกม', 'เมม/โดเนท', 'แฟน/ของขวัญ', 'อื่นๆ', 'เงินเก็บ'];
+var GROUPS = [['จำเป็น', ['ค่าอาหาร', 'ค่าเดินทาง', 'ที่พัก', 'โทรศัพท์/เน็ต', 'ของใช้']], ['ภาระ', ['ครอบครัว', 'ผ่อน/หนี้']],
+              ['ใช้ตามใจ', ['สมาชิกรายเดือน', 'เติมเกม', 'เมม/โดเนท', 'แฟน/ของขวัญ', 'อื่นๆ']]];
 var SAVE = 'เงินเก็บ';
 
 function ss_() {
@@ -40,8 +43,7 @@ function setup() {
   it.setColumnWidth(6, 260);
   var typeRule = SpreadsheetApp.newDataValidation().requireValueInList(['รายรับ', 'รายจ่าย'], true).setAllowInvalid(false).build();
   it.getRange('C2:C').setDataValidation(typeRule);
-  var catRule = SpreadsheetApp.newDataValidation().requireValueInList(uniq_(CAT_IN.concat(CAT_OUT)), true).setAllowInvalid(true).build();
-  it.getRange('D2:D').setDataValidation(catRule);
+  applyCatRule_(it);
   var wRule = SpreadsheetApp.newDataValidation().requireValueInList(['ฝาก', 'ถอน'], true).setAllowInvalid(true).build();
   it.getRange('H2:H').setDataValidation(wRule);
 
@@ -147,12 +149,14 @@ function readItems_() {
   if (n < 1) return [];
   return sh.getRange(2, 1, n, H_ITEMS.length).getValues().map(function (r, i) {
     return { row: i + 2, id: String(r[0] || ''), d: ymd_(r[1]), t: r[2] === 'รายรับ' ? 'in' : 'out', c: String(r[3] || 'อื่นๆ'),
-             a: Math.abs(+String(r[4]).replace(/[,฿\s]/g, '') || 0), n: String(r[5] || ''), jn: String(r[6] || ''), w: r[7] === 'ถอน' ? 1 : 0, u: ms_(r[8]) };
+             a: Math.abs(+String(r[4]).replace(/[,฿\s]/g, '') || 0), n: String(r[5] || ''), jn: String(r[6] || ''), w: r[7] === 'ถอน' ? 1 : 0, u: ms_(r[8]),
+             s: String(r[9] || ''), fw: /^fw:/.test(r[10]) ? String(r[10]).slice(3) : '', link: /^link:/.test(r[10]) ? String(r[10]).slice(5) : '' };
   }).filter(function (x) { return x.id && x.d && x.a > 0; });
 }
 function itemRow_(x) {
   return [x.id, serial_(x.d), x.t === 'in' ? 'รายรับ' : 'รายจ่าย', x.c, x.a, x.n || '', x.jn || '',
-          x.c === SAVE && x.t === 'out' ? (x.w ? 'ถอน' : 'ฝาก') : '', new Date(x.u || Date.now())];
+          x.c === SAVE && x.t === 'out' ? (x.w ? 'ถอน' : 'ฝาก') : '', new Date(x.u || Date.now()),
+          x.s || '', x.fw ? 'fw:' + x.fw : x.link ? 'link:' + x.link : ''];
 }
 
 function apply_(b) {
@@ -200,7 +204,7 @@ function apply_(b) {
 }
 
 function dump_() {
-  var items = readItems_().map(function (x) { delete x.row; return x; });
+  var items = readItems_().map(function (x) { delete x.row; if (!x.s) delete x.s; if (!x.fw) delete x.fw; if (!x.link) delete x.link; return x; });
   var notes = {}, nt = ss_().getSheetByName(T_NOTES);
   if (nt.getLastRow() > 1) nt.getRange(2, 1, nt.getLastRow() - 1, 4).getValues().forEach(function (r) {
     var k = r[0] instanceof Date ? Utilities.formatDate(r[0], tz_(), 'yyyy-MM') : String(r[0]);
@@ -496,3 +500,65 @@ function monthKey_(v) {
   var mo = +m[1]; if (mo < 1 || mo > 12) return '';
   return y + '-' + pad_(mo);
 }
+
+/* category dropdown on แอพ_รายการ */
+function applyCatRule_(it) {
+  var catRule = SpreadsheetApp.newDataValidation().requireValueInList(uniq_(CAT_IN.concat(CAT_OUT)), true).setAllowInvalid(true).build();
+  it.getRange('D2:D').setDataValidation(catRule);
+  it.getRange(1, 1, 1, H_ITEMS.length).setValues([H_ITEMS]).setFontWeight('bold').setBackground('#fbbc04');
+  it.setColumnWidth(10, 120);
+}
+
+/* ================================================================
+ * ย้ายรายการเก่าเข้าหมวดใหม่ (รันครั้งเดียว: เลือก migrateCategories แล้วกด เรียกใช้)
+ * สำรอง แอพ_รายการ ไว้ก่อนเสมอ
+ * ================================================================ */
+function reclass_(x) {
+  var n = (x.n || '').toLowerCase(), has = function () { for (var i = 0; i < arguments.length; i++) if (n.indexOf(arguments[i]) >= 0) return true; return false; };
+  var r = { t: x.t, c: x.c, w: x.w || 0 };
+  if (x.t === 'in') {
+    if (has('ot')) r.c = 'OT';
+    else if (x.c === 'อื่นๆ' && has('เงินเก็บ')) { r.t = 'out'; r.c = SAVE; r.w = 1; }
+    return r;
+  }
+  if (x.c === SAVE) return r;
+  if (CAT_OUT.indexOf(x.c) >= 0 && ['อื่นๆ'].indexOf(x.c) < 0 && ['ค่าอาหาร', 'ค่าเดินทาง', 'ครอบครัว'].indexOf(x.c) < 0) return r; /* already a new category */
+  if (has('ผ่อน', 'จ่าย shopee', 'หนี้', 'คืนเงิน')) r.c = 'ผ่อน/หนี้';
+  else if (has('ค่าห้อง', 'เงินห้อง')) r.c = 'ที่พัก';
+  else if (x.c === 'ค่าโทรศัพท์' || has('เน็ต', 'ซิม', 'ค่าโทร')) r.c = 'โทรศัพท์/เน็ต';
+  else if (has('เมม', 'โดเนท', 'ถ้วย', 'ม๋า', 'pares') || /^โด/.test(n)) r.c = 'เมม/โดเนท';
+  else if (has('youtube', 'ยูทูป', 'discord', 'patreon', 'wuwa', 'netflix', 'spotify', 'เติมรายเดือน', 'premium', 'พรีเมี่ยม', 'claude')) r.c = 'สมาชิกรายเดือน';
+  else if (has('เติม', 'poe', 'helldivers', 'แอล', 'สกิน', 'เกม', 'steam')) r.c = 'เติมเกม';
+  else if (has('แฟน')) r.c = 'แฟน/ของขวัญ';
+  else if (x.c === 'ค่าของใช้') r.c = 'ของใช้';
+  else if (x.c === 'ความบันเทิง') r.c = 'อื่นๆ';
+  return r;
+}
+function migrateCategories() {
+  var ss = ss_(), it = ss.getSheetByName(T_ITEMS);
+  var stamp = Utilities.formatDate(new Date(), tz_(), 'yyyyMMdd-HHmm');
+  it.copyTo(ss).setName('แอพ_รายการ_ก่อนหมวดใหม่_' + stamp);
+  var items = readItems_(), now = Date.now(), moved = 0, log = [];
+  items.forEach(function (x) {
+    var r = reclass_(x);
+    if (r.c !== x.c || r.t !== x.t || (r.w || 0) !== (x.w || 0)) { log.push(x.d + ' ' + (x.n || '') + ': ' + x.c + ' → ' + (r.w && x.t === 'in' ? 'ถอนเงินเก็บ' : r.c)); x.c = r.c; x.t = r.t; x.w = r.w; x.u = now; x.dirty = 1; moved++; }
+  });
+  /* a savings withdrawal next to an expense of the same amount (±3 days) = "paid from savings" */
+  var pairs = 0;
+  items.filter(function (x) { return x.t === 'out' && x.c === SAVE && x.w && !x.link; }).forEach(function (w) {
+    var e = items.filter(function (y) { return y.t === 'out' && y.c !== SAVE && !y.fw && Math.abs(y.a - w.a) < 0.005 && Math.abs(new Date(y.d) - new Date(w.d)) <= 3 * 864e5; })[0];
+    if (!e) return;
+    e.fw = w.id; w.link = e.id; e.u = w.u = now; e.dirty = w.dirty = 1;
+    if (!w.n || /เงินเก็บ/.test(w.n)) w.n = 'ดึงมาจ่าย ' + e.c + (e.n ? ' · ' + e.n : '');
+    pairs++;
+  });
+  items.forEach(function (x) { if (x.dirty) it.getRange(x.row, 1, 1, H_ITEMS.length).setValues([itemRow_(x)]); });
+  it.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
+  applyCatRule_(it);
+  buildDashboard_();
+  var msg = 'ย้ายเข้าหมวดใหม่แล้ว ' + moved + ' รายการ · จับคู่ดึงเงินเก็บมาจ่าย ' + pairs + ' คู่\nสำรองไว้ที่แท็บ แอพ_รายการ_ก่อนหมวดใหม่_' + stamp + '\n\n' + log.join('\n');
+  Logger.log(msg);
+  try { SpreadsheetApp.getUi().alert(msg.split('\n\n')[0]); } catch (e) {}
+  return msg;
+}
+
