@@ -102,6 +102,7 @@ h2.sec span{color:var(--ink)}
 .recb .row2{display:flex;gap:8px;margin-top:10px}
 .recb button{flex:1;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600;font-size:14px}
 .recb button.pri{background:var(--yel);border-color:var(--yel);color:#1d1d1b}
+#wipeb{margin:0 0 12px}#wipeb .row2{flex-direction:column}#wipeb button{flex:none;min-height:42px;height:auto;padding:8px}
 .quick{display:flex;gap:8px}
 .quick input{flex:1;height:48px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 14px;font-size:16px}
 .quick button{height:48px;padding:0 16px;border-radius:12px;border:0;background:var(--yel);color:#1d1d1b;font-weight:700}
@@ -130,6 +131,7 @@ h2.sec span{color:var(--ink)}
 .grows i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
 .more{width:100%;border:0;border-top:1px solid var(--line);background:transparent;color:var(--mute);font-size:14px;min-height:46px}
 </style>
+<div class="recb" id="wipeb" role="alert" hidden></div>
 <section id="v-dash">
   <div class="hero">
     <div class="lab">คงเหลือเดือนนี้</div>
@@ -340,7 +342,7 @@ h2.sec span{color:var(--ink)}
   <h2 class="sec">นับยอดแต่ละเดือน</h2>
   <div class="card"><div class="bk">
     <div class="type" role="group" aria-label="วิธีนับเดือน" id="pmSeg"><button type="button" data-p="cycle">ตามรอบเงินเดือน</button><button type="button" data-p="month">ตามเดือนปฏิทิน</button></div>
-    <p>ตามรอบเงินเดือน: เดือนเริ่มวันที่เงินเดือนเข้า และจบวันก่อนเงินเดือนก้อนถัดไป เดือนที่ยังไม่มีเงินเดือนเข้าจะนับตามปฏิทิน</p>
+    <p>ตามรอบเงินเดือน: เดือนเริ่มวันที่เงินเดือนเข้า และจบวันก่อนเงินเดือนก้อนถัดไป เดือนที่ยังไม่มีเงินเดือนเข้าจะนับตามปฏิทิน (เฉพาะวันที่ไม่อยู่ในรอบอื่น) รอบหนึ่งยาวไม่เกินสิ้นเดือนถัดจากวันที่เงินเดือนเข้า ถ้าเงินเดือนเข้าสองครั้งในเดือนเดียว ก้อนหนึ่งจะนับเป็นของเดือนข้างเคียง</p>
   </div></div>
 
   <h2 class="sec">งบต่อเดือนของแต่ละหมวด</h2>
@@ -356,6 +358,7 @@ h2.sec span{color:var(--ink)}
     <p>ข้อมูลเก็บอยู่ในเครื่องนี้ ควรสำรองไว้เป็นระยะ เช่น ส่งเข้า LINE Keep หรือ Google Drive</p>
     <div class="row2"><button class="btn pri" id="bkOut">สำรองข้อมูล</button><label class="btn" for="bkFile">กู้คืนจากไฟล์</label></div>
     <input type="file" id="bkFile" accept=".json,.txt,application/json,text/plain" hidden>
+    <div class="row2" style="margin-bottom:8px"><button class="btn" id="prevSync">ย้อนข้อมูลก่อนซิงค์ล่าสุด</button></div>
     <details><summary style="font-size:14px;cursor:pointer;min-height:32px">วางข้อความสำรองเพื่อกู้คืน</summary>
       <textarea id="bkText" placeholder="วางข้อความที่สำรองไว้ตรงนี้"></textarea>
       <div class="row2" style="margin-top:8px"><button class="btn" id="bkIn">กู้คืนจากข้อความ</button></div>
@@ -541,12 +544,13 @@ let items=[],notes={},budgets={},rec=[],goals=[],recSkip={},demo=false,cur="dash
 let view=new Date();view.setDate(1);
 const mkey=()=>view.getFullYear()+"-"+pad(view.getMonth()+1);
 let txCol=null,noteCol=null,setCol=null;
-const LS="rrj-items-v1",LN="rrj-notes-v1",LB="rrj-budget-v1",LR="rrj-rec-v1",LG="rrj-goals-v1",LK="rrj-recskip-v1",LSY="rrj-sync-v1",LQ="rrj-queue-v1",LSU="rrj-setu-v1";
+const LS="rrj-items-v1",LN="rrj-notes-v1",LB="rrj-budget-v1",LR="rrj-rec-v1",LG="rrj-goals-v1",LK="rrj-recskip-v1",LSY="rrj-sync-v1",LQ="rrj-queue-v1",LSU="rrj-setu-v1",LSA="rrj-setack-v1",LPREV="rrj-items-prev",LPAUSE="rrj-paused-v1";
+let setAck={},paused=null,acceptSheet=false; /* setAck: settings versions the sheet already has */
 let sync={url:"",key:"",last:0,err:""},queue=[],setU={budget:0,rec:0,goals:0},syncing=false,syncTimer=null;
 const inClaude=/claude\.ai|claudeusercontent|anthropic/.test(location.hostname);
 const syncOn=()=>!!(sync.url&&sync.key)&&!inClaude;
 const lsGet=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
-const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const lsSet=(k,v)=>{if(k===LS)cycCache=null;try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 
 function sample(){
   const k=mkey(),d=n=>k+"-"+pad(n),past=[];
@@ -571,33 +575,66 @@ const LPM="rrj-pmode-v1";
 const addDays=(d,n)=>{const x=parse(d);x.setDate(x.getDate()+n);return ymd(x)};
 const lastDay=k=>{const [y,m]=k.split("-").map(Number);return k+"-"+pad(new Date(y,m,0).getDate())};
 const salaryDates=()=>[...new Set(all().filter(x=>x.t==="in"&&x.c==="เงินเดือน"&&!x.w).map(x=>x.d))].sort();
+const shiftMonth=(k,n)=>{const [y,m]=k.split("-").map(Number),x=new Date(y,m-1+n,1);return x.getFullYear()+"-"+pad(x.getMonth()+1)};
+/* label month -> salary date that starts it (same rule as salaryMap_ in Code.gs) */
+function salaryMap(sal){
+  const dated=new Set(sal.map(d=>d.slice(0,7))),map={};
+  for(const s of sal){const m=s.slice(0,7);
+    if(!map[m]){map[m]=s;continue}
+    const nx=shiftMonth(m,1),pv=shiftMonth(m,-1);
+    if(!dated.has(nx)&&!map[nx])map[nx]=s;
+    else if(!map[nx]&&!dated.has(pv)&&!map[pv]){ /* !map[nx]: keeps labels in date order */
+      map[pv]=map[m];map[m]=s}
+    /* otherwise: an extra salary, ordinary income */
+  }
+  return map;
+}
+let cycCache=null; /* cleared by rerender() and whenever items are stored */
+function cycles(){
+  if(cycCache&&!demo)return cycCache;
+  const map=salaryMap(salaryDates()),b=Object.keys(map).sort().map(k=>({k,d:map[k]}));
+  if(!demo)cycCache=b;return b;
+}
+/* a cycle never runs past the end of the month after its salary date (missing salaries must not swallow months).
+   Exception: if the next salary is labelled the very next month, there is no month in between to take the leftover days. */
+const cycleCap=d=>lastDay(shiftMonth(d.slice(0,7),1));
+function cycleEnd(b,i){
+  const cap=cycleCap(b[i].d),nx=b[i+1];if(!nx)return cap;
+  const e=addDays(nx.d,-1);return e<cap||nx.k===shiftMonth(b[i].k,1)?e:cap;
+}
 function periodFor(k){
   const ms=k+"-01",me=lastDay(k),cal={start:ms,end:me,cycle:false,open:false,k};
   if(pmode!=="cycle")return cal;
-  const sal=salaryDates(),s=sal.find(d=>d>=ms&&d<=me);
-  if(!s)return cal;
-  const n=sal.find(d=>d>me);
-  if(n)return {start:s,end:addDays(n,-1),cycle:true,open:false,k};
+  const b=cycles();if(!b.length)return cal;
+  const i=b.findIndex(x=>x.k===k);
+  if(i<0){
+    /* calendar month, clipped to the neighbouring cycles; the month just before a cycle also takes the days up to its salary */
+    let j=b.length-1;while(j>=0&&b[j].k>k)j--;
+    const nx=b[j+1],after=j>=0?addDays(cycleEnd(b,j),1):ms,before=nx?addDays(nx.d,-1):me;
+    const start=after>ms?after:ms,end=nx&&(k===shiftMonth(nx.k,-1)||before<me)?before:me;
+    return start>end?{...cal,end:addDays(ms,-1),none:true,cover:b[j].k}:{...cal,start,end};
+  }
+  const s=b[i].d,end=cycleEnd(b,i);
+  if(i+1<b.length||ymd(new Date())>end)return {start:s,end,cycle:true,open:false,k};
   /* still running: guess the next pay day from the usual gap between past salaries */
-  const i=sal.indexOf(s),gaps=[];for(let j=Math.max(1,i-3);j<=i;j++)gaps.push((parse(sal[j])-parse(sal[j-1]))/864e5);
-  const gap=gaps.length?Math.round(gaps.reduce((a,b)=>a+b,0)/gaps.length):30;
-  return {start:s,end:"9999-12-31",cycle:true,open:true,k,expect:addDays(s,Math.min(40,Math.max(25,gap)))};
+  const gaps=[];for(let j=Math.max(1,i-3);j<=i;j++){const g=(parse(b[j].d)-parse(b[j-1].d))/864e5;if(g>=20&&g<=45)gaps.push(g)}
+  const gap=gaps.length?Math.round(gaps.reduce((a,c)=>a+c,0)/gaps.length):30;
+  const guess=addDays(s,Math.min(40,Math.max(25,gap))),last=addDays(end,1);
+  return {start:s,end,cycle:true,open:true,k,expect:guess<last?guess:last};
 }
 const curP=()=>periodFor(mkey());
 /* which label month a date belongs to */
-function keyForDate(d){const k=d.slice(0,7);if(pmode!=="cycle")return k;const own=periodFor(k);if(d>=own.start&&d<=own.end)return k;
-  const x=parse(k+"-01");x.setMonth(x.getMonth()-1);const pk=x.getFullYear()+"-"+pad(x.getMonth()+1),pp=periodFor(pk);return d>=pp.start&&d<=pp.end?pk:k}
+function keyForDate(d){const k=d.slice(0,7);if(pmode!=="cycle")return k;const b=cycles();if(!b.length)return k;
+  let i=b.length-1;while(i>=0&&b[i].d>d)i--;
+  if(i>=0&&d<=cycleEnd(b,i))return b[i].k;
+  if(!b[i+1])return k;
+  const pv=shiftMonth(b[i+1].k,-1);return k<pv?k:pv}
 const inP=(x,p)=>x.d>=p.start&&x.d<=p.end;
 const ofMonth=()=>{const p=curP();return all().filter(x=>inP(x,p))};
-function todayKey(){
-  const t=ymd(new Date()),k=t.slice(0,7);
-  if(pmode!=="cycle")return k;
-  const sal=salaryDates().filter(d=>d<=t),last=sal[sal.length-1];
-  if(!last)return k;
-  const lk=last.slice(0,7),p=periodFor(lk);
-  return t<=p.end?lk:k;
-}
-const pLabel=p=>{const f=d=>{const x=parse(d);return x.getDate()+" "+MONS[x.getMonth()]};return p.cycle?`รอบเงินเดือน ${f(p.start)} – ${p.open?"ปัจจุบัน":f(p.end)}`:`เดือนปฏิทิน 1 – ${parse(p.end).getDate()} ${MONS[parse(p.end).getMonth()]}`+(pmode==="cycle"?" (ยังไม่มีเงินเดือนในเดือนนี้)":"")};
+const todayKey=()=>keyForDate(ymd(new Date()));
+const pLabel=p=>{const f=d=>{const x=parse(d);return x.getDate()+" "+MONS[x.getMonth()]};if(p.none){const x=parse(p.cover+"-01");return `รวมอยู่ในรอบเงินเดือน ${MONS[x.getMonth()]} ${x.getFullYear()+543}`}
+  if(!p.cycle&&(p.start!==p.k+"-01"||p.end!==lastDay(p.k)))return `${f(p.start)} – ${f(p.end)} (ยังไม่มีเงินเดือนในเดือนนี้)`;
+  return p.cycle?`รอบเงินเดือน ${f(p.start)} – ${p.open?"ปัจจุบัน":f(p.end)}`:`เดือนปฏิทิน 1 – ${parse(p.end).getDate()} ${MONS[parse(p.end).getMonth()]}`+(pmode==="cycle"?" (ยังไม่มีเงินเดือนในเดือนนี้)":"")};
 const sumOf=(list,t,c)=>list.filter(x=>x.t===t&&(c==null||x.c===c)).reduce((s,x)=>s+val(x),0);
 const prevKey=()=>{const m=new Date(view.getFullYear(),view.getMonth()-1,1);return m.getFullYear()+"-"+pad(m.getMonth()+1)};
 const isCurMonth=()=>{const p=curP(),t=ymd(new Date());return t>=p.start&&t<=p.end};
@@ -1005,62 +1042,94 @@ function show(v){cur=v;["dash","tx","chart","note","set"].forEach(x=>$("v-"+x).h
   try{history.replaceState(null,"",v==="dash"?location.pathname:"#"+v)}catch(e){}render();scrollTo(0,0)}
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>show(b.dataset.v));
 function paintMonth(){$("mName").textContent=MONF[view.getMonth()];$("mYear").textContent=view.getFullYear()+543;$("prange").textContent=pLabel(curP())}
-const rerender=()=>{paintMonth();render()};
+const setBusy=()=>cur==="set"&&$("v-set").contains(document.activeElement)&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+let setWait=false;
+const rerender=()=>{cycCache=null;paintMonth();
+  if(setBusy()){ /* never rebuild the settings screen under the keyboard: redraw after blur */
+    if(!setWait){setWait=true;$("v-set").addEventListener("focusout",function f(){setTimeout(()=>{if(setBusy())return;$("v-set").removeEventListener("focusout",f);setWait=false;render()},0)})}
+    return}
+  render()};
 
 /* ---------- sync with Google Sheets (Apps Script web app) ---------- */
 function touchSet(k){setU[k]=Date.now();lsSet(LSU,setU);scheduleSync()}
 function scheduleSync(){if(!syncOn())return;clearTimeout(syncTimer);syncTimer=setTimeout(syncNow,800)}
 function toWire(x){const o={...x};if(o.j){o.jn=jarName(o.j)}delete o.j;return o}
 function jarIdByName(name){if(!name)return "";let g=goals.find(g=>g.name===name);if(!g){g={id:uid(),name,target:0};goals.push(g);lsSet(LG,goals)}return g.id}
+/* stable signatures, to tell whether a sync really changed anything */
+const stable=o=>JSON.stringify(o,(k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+const dataSig=()=>stable([[...items].sort((a,b)=>String(a.id).localeCompare(String(b.id))),notes,budgets,rec,goals,demo,ymd(new Date())]);
+const itemSig=l=>stable(l.map(x=>[x.id,x.d,x.t,x.c,x.a,x.n||"",x.w||0,x.s||"",x.fw||"",x.link||"",x.j||""]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+const keepPrev=()=>{if(items.length)lsSet(LPREV,{at:Date.now(),items})};
+function setPaused(p){paused=p;lsSet(LPAUSE,p);paintWipe();paintSync()}
+function paintWipe(){
+  const el=$("wipeb");el.hidden=!(paused&&syncOn());if(el.hidden)return;
+  el.innerHTML=`<b>ข้อมูลในชีตหายไป ${+paused.n} รายการ</b>หยุดซิงค์ชั่วคราว ข้อมูลในเครื่องยังอยู่ครบ ตรวจดูชีตก่อน แล้วเลือกว่าจะใช้ข้อมูลชุดไหน<div class="row2"><button class="pri" id="wipeLocal">ใช้ข้อมูลในเครื่อง (ส่งกลับไปชีต)</button><button id="wipeSheet">ใช้ตามชีต</button></div>`;
+  $("wipeLocal").onclick=()=>{
+    const u=Date.now(),ids=new Set(items.map(x=>x.id));
+    queue=queue.filter(q=>!ids.has(q.id));items.forEach(x=>{x.u=u;queue.push({op:"up",id:x.id,item:x})});
+    setAck={};lsSet(LSA,setAck);lsSet(LS,items);lsSet(LQ,queue);setPaused(null);syncNow(true)};
+  $("wipeSheet").onclick=()=>{if(!confirm("ใช้ข้อมูลตามชีต? รายการที่ไม่มีในชีตจะหายจากเครื่องนี้"))return;acceptSheet=true;setPaused(null);syncNow(true)};
+}
 async function syncNow(manual){
-  if(!syncOn()||syncing)return;syncing=true;if(manual===true||!sync.last)paintSync("กำลังซิงค์…");
+  if(!syncOn()||syncing||paused)return;syncing=true;if(manual===true||!sync.last)paintSync("กำลังซิงค์…");
   const sent=queue.slice();
-  const body={key:sync.key,ops:sent.map(q=>q.op==="del"?{op:"del",id:q.id}:{op:"up",item:toWire(q.item)}),
-    notes,settings:{budget:{v:budgets,u:setU.budget},rec:{v:rec,u:setU.rec},goals:{v:goals,u:setU.goals}}};
+  const setVals={budget:budgets,rec,goals},settings={};
+  for(const k in setVals)if(setU[k]&&setU[k]!==setAck[k])settings[k]={v:setVals[k],u:setU[k]};
+  const body={key:sync.key,ops:sent.map(q=>q.op==="del"?{op:"del",id:q.id}:{op:"up",item:toWire(q.item)}),notes,settings};
   try{
-    const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),30000);
+    const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),30000+Math.min(300000,sent.length*500)); /* big pushes take the script longer */
     const r=await fetch(sync.url,{method:"POST",body:JSON.stringify(body),signal:ctl.signal,redirect:"follow"});clearTimeout(to);
     const o=await r.json();
     if(!o.ok)throw new Error(o.error||"ซิงค์ไม่สำเร็จ");
+    const before=dataSig();
+    for(const k in settings)setAck[k]=settings[k].u;
     /* settings first (goals are needed to map jar names) */
     const S=o.settings||{};
-    if(S.goals&&(S.goals.u||0)>setU.goals&&Array.isArray(S.goals.v)){goals=S.goals.v;setU.goals=S.goals.u;lsSet(LG,goals)}
-    if(S.rec&&(S.rec.u||0)>setU.rec&&Array.isArray(S.rec.v)){rec=S.rec.v;setU.rec=S.rec.u;lsSet(LR,rec)}
-    if(S.budget&&(S.budget.u||0)>setU.budget&&S.budget.v&&typeof S.budget.v==="object"){budgets=S.budget.v;setU.budget=S.budget.u;lsSet(LB,budgets)}
-    lsSet(LSU,setU);
+    if(S.goals&&(S.goals.u||0)>setU.goals&&Array.isArray(S.goals.v)){goals=S.goals.v;setU.goals=setAck.goals=S.goals.u;lsSet(LG,goals)}
+    if(S.rec&&(S.rec.u||0)>setU.rec&&Array.isArray(S.rec.v)){rec=S.rec.v;setU.rec=setAck.rec=S.rec.u;lsSet(LR,rec)}
+    if(S.budget&&(S.budget.u||0)>setU.budget&&S.budget.v&&typeof S.budget.v==="object"){budgets=S.budget.v;setU.budget=setAck.budget=S.budget.u;lsSet(LB,budgets)}
+    lsSet(LSU,setU);lsSet(LSA,setAck);
     /* items: the sheet is the source of truth, then replay what changed while we were waiting */
     const sentIds=new Set(sent.map(q=>q.id+"|"+q.op+"|"+(q.item?q.item.u:"")));
     queue=queue.filter(q=>!sentIds.has(q.id+"|"+q.op+"|"+(q.item?q.item.u:"")));
-    let next=(o.items||[]).map(x=>{const y={id:x.id,t:x.t,a:x.a,c:x.c,n:x.n||"",d:x.d,u:x.u||0};if(x.w)y.w=1;if(x.s)y.s=x.s;if(x.fw)y.fw=x.fw;if(x.link)y.link=x.link;const j=jarIdByName(x.jn);if(j)y.j=j;const old=items.find(i=>i.id===x.id);if(old&&old.ts)y.ts=old.ts;return y});
+    /* guard: a sheet that suddenly lost many rows must not wipe the phone */
+    const srv=o.items||[],srvIds=new Set(srv.map(x=>x.id)),waiting=new Set(queue.filter(q=>q.op==="up").map(q=>q.id));
+    const lost=items.filter(x=>!srvIds.has(x.id)&&!waiting.has(x.id)).length;
+    const locN=items.filter(x=>srvIds.has(x.id)||!waiting.has(x.id)).length,less=locN-srv.length;
+    if(!acceptSheet&&((!srv.length&&locN>=3)||(less>5&&less>0.3*locN))){
+      keepPrev();lsSet(LQ,queue);sync.err="";setPaused({n:lost,at:Date.now()});rerender();scrollTo(0,0);return;
+    }
+    let next=srv.map(x=>{const y={id:x.id,t:x.t,a:x.a,c:x.c,n:x.n||"",d:x.d,u:x.u||0};if(x.w)y.w=1;if(x.s)y.s=x.s;if(x.fw)y.fw=x.fw;if(x.link)y.link=x.link;const j=jarIdByName(x.jn);if(j)y.j=j;const old=items.find(i=>i.id===x.id);if(old&&old.ts)y.ts=old.ts;return y});
     for(const q of queue){next=next.filter(x=>x.id!==q.id);if(q.op==="up")next.push(q.item)}
-    items=next;
+    if(itemSig(items)!==itemSig(next))keepPrev(); /* only when it changes, so the 20s poll does not overwrite it */
+    items=next;acceptSheet=false;
     for(const k in (o.notes||{})){const n=o.notes[k];if(!notes[k]||(n.u||0)>(notes[k].u||0))notes[k]=n}
     lsSet(LS,items);lsSet(LN,notes);lsSet(LQ,queue);
     if(items.length)demo=false;
-    sync.last=Date.now();sync.err="";lsSet(LSY,sync);rerender();
+    sync.last=Date.now();sync.err="";lsSet(LSY,sync);if(dataSig()!==before)rerender();
   }catch(e){sync.err=e.name==="AbortError"?"เชื่อมต่อนานเกินไป":e instanceof TypeError?"ไม่มีอินเทอร์เน็ต หรือเชื่อมต่อชีตไม่ได้ (ตรวจลิงก์และสิทธิ์ ‘ทุกคน’)":(e.message||"เชื่อมต่อไม่ได้");lsSet(LSY,sync)}
-  finally{syncing=false;paintSync();if(queue.length&&!sync.err)scheduleSync()}
+  finally{syncing=false;paintSync();if(queue.length&&!sync.err&&!paused)scheduleSync()}
 }
 function paintSync(msg){
   if(!$("syStat"))return;
   const on=syncOn();$("syncForm").hidden=on;$("syOff").hidden=!on;$("syGo").textContent=on?"ซิงค์ตอนนี้":"เชื่อมต่อ";
   if(inClaude){$("syncInfo").textContent="หน้านี้เปิดอยู่ใน Claude ซึ่งต่อกับเว็บภายนอกไม่ได้ การซิงค์กับชีตใช้ได้ในแอพที่ติดตั้งในมือถือ หรือเว็บของแอพ";$("syGo").hidden=true;$("syncForm").hidden=true;$("syStat").textContent="";return}
   const t=sync.last?new Date(sync.last):null;
-  $("syStat").innerHTML=msg?esc(msg):!on?"":sync.err?`<span class="sync-dot" style="background:var(--out)"></span>ซิงค์ไม่สำเร็จ: ${esc(sync.err)}${queue.length?` · รอส่ง ${queue.length} รายการ`:""}`
+  $("syStat").innerHTML=msg?esc(msg):!on?"":paused?`<span class="sync-dot" style="background:var(--out)"></span>หยุดซิงค์ชั่วคราว: ข้อมูลในชีตหายไป ${+paused.n} รายการ เลือกวิธีแก้ที่แถบด้านบน`:sync.err?`<span class="sync-dot" style="background:var(--out)"></span>ซิงค์ไม่สำเร็จ: ${esc(sync.err)}${queue.length?` · รอส่ง ${queue.length} รายการ`:""}`
     :`<span class="sync-dot" style="background:var(--in)"></span>ซิงค์ล่าสุด ${t?pad(t.getHours())+":"+pad(t.getMinutes())+" น.":"—"}${queue.length?` · รอส่ง ${queue.length} รายการ`:" · ข้อมูลตรงกับชีตแล้ว"}`;
 }
 $("syGo").onclick=()=>{
-  if(syncOn())return syncNow(true);
+  if(syncOn()){if(paused){paintWipe();scrollTo(0,0);return}return syncNow(true)}
   const url=$("syUrl").value.trim(),key=$("syKey").value.trim();
   if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url))return toast("ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/");
   if(!key)return toast("ใส่รหัสซิงค์ด้วย");
-  sync={url,key,last:0,err:""};lsSet(LSY,sync);
+  sync={url,key,last:0,err:""};lsSet(LSY,sync);setAck={};lsSet(LSA,setAck);setPaused(null);
   if(!demo)items.forEach(x=>{if(!x.u)x.u=x.ts||Date.now();queue.push({op:"up",id:x.id,item:x})});
   lsSet(LQ,queue);for(const k in notes)if(!notes[k].u)notes[k].u=1;
   ["budget","rec","goals"].forEach(k=>{if(!setU[k]&&((k==="budget"&&Object.keys(budgets).length)||(k==="rec"&&rec.length)||(k==="goals"&&goals.length)))setU[k]=1});
   syncNow();
 };
-$("syOff").onclick=()=>{sync={url:"",key:"",last:0,err:""};queue=[];lsSet(LSY,sync);lsSet(LQ,queue);paintSync();toast("ยกเลิกการเชื่อมแล้ว ข้อมูลในเครื่องยังอยู่ครบ")};
+$("syOff").onclick=()=>{sync={url:"",key:"",last:0,err:""};queue=[];setAck={};acceptSheet=false;lsSet(LSY,sync);lsSet(LQ,queue);lsSet(LSA,setAck);setPaused(null);toast("ยกเลิกการเชื่อมแล้ว ข้อมูลในเครื่องยังอยู่ครบ")};
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&syncOn())syncNow()});
 setInterval(()=>{if(syncOn()&&document.visibilityState==="visible"&&!syncing)syncNow()},20000);
 
@@ -1081,6 +1150,7 @@ function toast(msg,undo){$("toastMsg").textContent=msg;$("undo").hidden=!undo;$(
 function setTotal(t,c,want){
   if(demo){demo=false;items=[]}
   const k=mkey(),mid="m-"+k+"-"+t+"-"+c;
+  if(curP().none){toast("เดือนนี้ไม่มีช่วงของตัวเอง แก้ยอดที่รอบเงินเดือนที่รวมเดือนนี้ไว้");renderCat();return}
   const P=curP(),others=items.filter(x=>inP(x,P)&&x.t===t&&x.c===c&&x.id!==mid).reduce((s,x)=>s+val(x),0);
   const man=Math.round((want-others)*100)/100;
   if(man<0){toast("ยอดต้องไม่น้อยกว่ารายการที่บันทึกไว้แล้ว "+fmt(others));renderCat();return}
@@ -1171,7 +1241,7 @@ $("form").onsubmit=e=>{e.preventDefault();
     const w={id:x.fw,t:"out",c:SAVE,w:1,a:x.a,d,n:"ดึงมาจ่าย "+fcat+(sb?" · "+sb:x.n?" · "+x.n:""),link:x.id,ts:x.ts};if(pfjar)w.j=pfjar;
     closeSheet("scrim");if(demo){demo=false;items=[]}upsert(w);
   }else if(oldPair){remove(oldPair.id,true)}
-  closeSheet("scrim");if(d<curP().start||d>curP().end){const k=keyForDate(d);view=new Date(+k.slice(0,4),+k.slice(5)-1,1)}if(demo){demo=false;items=[]}upsert(x);toast(was?"แก้ไขแล้ว":"บันทึกแล้ว")};
+  closeSheet("scrim");if(demo){demo=false;items=[]}upsert(x);if(d<curP().start||d>curP().end){const k=keyForDate(d);view=new Date(+k.slice(0,4),+k.slice(5)-1,1);rerender()}toast(was?"แก้ไขแล้ว":"บันทึกแล้ว")};
 
 /* category sheet */
 let cs=null;
@@ -1230,25 +1300,39 @@ $("bkOut").onclick=async()=>{
     await navigator.clipboard.writeText(data);toast("คัดลอกข้อมูลสำรองแล้ว วางเก็บไว้ใน LINE Keep หรือโน้ตได้เลย");
   }catch(e){if(e&&e.name==="AbortError")return;$("bkText").value=data;$("bkText").closest("details").open=true;toast("คัดลอกข้อความในกล่องด้านล่างเก็บไว้ได้เลย")}
 };
+/* make `list` the whole set of items, here and (when sync is on) in the sheet */
+async function replaceItems(list){
+  keepPrev();
+  const u=Date.now(),ids=new Set(list.map(x=>x.id)),gone=items.filter(x=>!ids.has(x.id));
+  items=list.map(x=>({...x,u}));demo=false;lsSet(LS,items);
+  if(paused){setPaused(null)}
+  gone.forEach(x=>enqueue({op:"del",id:x.id}));items.forEach(x=>enqueue({op:"up",id:x.id,item:x}));
+  if(txCol){for(const x of gone){try{await txCol.doc(x.id).delete()}catch(e){}}for(const x of items){try{await txCol.doc(x.id).set(x)}catch(e){}}}
+}
 async function restore(txt){
   let o;try{o=JSON.parse(txt)}catch(e){return toast("ข้อความสำรองไม่ถูกต้อง")}
   const inc=Array.isArray(o)?o:(o.items||[]);
-  const ok=inc.filter(x=>x&&typeof x.a==="number"&&typeof x.d==="string"&&(x.t==="in"||x.t==="out")&&x.c&&x.id);
+  const ok=[...new Map(inc.filter(x=>x&&typeof x.a==="number"&&typeof x.d==="string"&&(x.t==="in"||x.t==="out")&&x.c&&x.id).map(x=>[x.id,x])).values()];
   if(!ok.length&&!o.notes)return toast("ไม่พบรายการในข้อมูลสำรอง");
-  const map=new Map(items.map(x=>[x.id,x]));let add=0;
-  ok.forEach(x=>{if(!map.has(x.id))add++;map.set(x.id,x)});
-  items=[...map.values()];demo=false;
-  if(o.notes&&typeof o.notes==="object")for(const k in o.notes){const n=o.notes[k];if(n&&typeof n==="object")notes[k]={m:k,s:String(n.s||""),v:String(n.v||"")}}
-  if(o.budgets&&typeof o.budgets==="object")for(const c in o.budgets){const v=+o.budgets[c];if(v>0)budgets[c]=v}
-  if(Array.isArray(o.rec)){const ids=new Set(rec.map(r=>r.id));o.rec.forEach(r=>{if(r&&r.id&&!ids.has(r.id)&&typeof r.a==="number")rec.push(r)});saveRec()}
-  if(Array.isArray(o.goals)){const ids=new Set(goals.map(g=>g.id));o.goals.forEach(g=>{if(g&&g.id&&!ids.has(g.id)&&g.name)goals.push({id:g.id,name:String(g.name),target:+g.target||0})});saveGoals()}
-  lsSet(LS,items);lsSet(LN,notes);lsSet(LB,budgets);
-  if(setCol){try{await setCol.doc("budget").set({b:budgets})}catch(e){}}
-  if(txCol)for(const x of ok){try{await txCol.doc(x.id).set(x)}catch(e){}}
+  const ids=new Set(ok.map(x=>x.id)),gone=ok.length?items.filter(x=>!ids.has(x.id)).length:0,bad=inc.length-ok.length;
+  if(!confirm("กู้คืนจากข้อมูลสำรอง?\n\n"+(ok.length?`รายการในเครื่องจะถูกแทนที่ด้วย ${ok.length} รายการจากข้อมูลสำรอง`+(gone?` (ลบ ${gone} รายการที่ไม่อยู่ในสำรอง)`:"")+(bad?`\nข้าม ${bad} รายการที่ข้อมูลไม่ครบหรือซ้ำ`:""):"บันทึกและการตั้งค่าจะถูกแทนที่ด้วยของในข้อมูลสำรอง")+(syncOn()?"\n\nการซิงค์เปิดอยู่ ข้อมูลในชีตจะถูกเขียนทับด้วย":"")))return;
+  const u=Date.now();
+  if(o.notes&&typeof o.notes==="object")for(const k in o.notes){const n=o.notes[k];if(n&&typeof n==="object")notes[k]={m:k,s:String(n.s||""),v:String(n.v||""),u}}
+  lsSet(LN,notes);
+  if(o.budgets&&typeof o.budgets==="object"){budgets={};for(const c in o.budgets){const v=+o.budgets[c];if(v>0)budgets[c]=v}lsSet(LB,budgets);touchSet("budget");
+    if(setCol){try{await setCol.doc("budget").set({b:budgets})}catch(e){}}}
+  if(Array.isArray(o.rec)){rec=o.rec.filter(r=>r&&r.id&&typeof r.a==="number");saveRec()}
+  if(Array.isArray(o.goals)){goals=o.goals.filter(g=>g&&g.id&&g.name).map(g=>({id:g.id,name:String(g.name),target:+g.target||0}));saveGoals()}
+  if(ok.length)await replaceItems(ok);
   if(noteCol)for(const k in notes){try{await noteCol.doc(k).set(notes[k])}catch(e){}}
-  ok.forEach(x=>enqueue({op:"up",id:x.id,item:x}));touchSet("budget");touchSet("rec");touchSet("goals");
-  rerender();toast("กู้คืนแล้ว เพิ่มใหม่ "+add+" รายการ");
+  scheduleSync();rerender();toast(ok.length?`กู้คืนแล้ว ${ok.length} รายการ`:"กู้คืนบันทึกแล้ว");
 }
+$("prevSync").onclick=async()=>{
+  const p=lsGet(LPREV,null);if(!p||!Array.isArray(p.items)||!p.items.length)return toast("ยังไม่มีข้อมูลก่อนซิงค์ให้ย้อน");
+  const t=new Date(p.at);
+  if(!confirm(`ย้อนไปใช้ข้อมูลเมื่อ ${thd(ymd(t))} เวลา ${pad(t.getHours())}:${pad(t.getMinutes())} น. จำนวน ${p.items.length} รายการ?`+(syncOn()?"\n\nข้อมูลในชีตจะถูกเขียนทับด้วย":"")))return;
+  await replaceItems(p.items);rerender();toast(`ย้อนข้อมูลแล้ว ${p.items.length} รายการ`);
+};
 $("bkFile").onchange=async e=>{const f=e.target.files[0];if(f)restore(await f.text());e.target.value=""};
 $("bkIn").onclick=()=>restore($("bkText").value);
 $("copyCsv").onclick=async()=>{
@@ -1283,9 +1367,11 @@ document.querySelectorAll("#pmSeg button").forEach(b=>b.onclick=()=>{pmode=b.dat
 /* ---------- start ---------- */
 items=lsGet(LS,[]).filter(x=>x&&x.d&&x.c);notes=lsGet(LN,{});budgets=lsGet(LB,{});rec=lsGet(LR,[]);goals=lsGet(LG,[]);recSkip=lsGet(LK,{});demo=!items.length;
 sync={...sync,...lsGet(LSY,{})};queue=lsGet(LQ,[]);setU={...setU,...lsGet(LSU,{})};
+setAck=lsGet(LSA,{});paused=lsGet(LPAUSE,null);
 pmode=lsGet(LPM,"cycle")==="month"?"month":"cycle";
 {const k=todayKey();view=new Date(+k.slice(0,4),+k.slice(5)-1,1)}
 paintMonth();show(["tx","chart","note","set"].includes(location.hash.slice(1))?location.hash.slice(1):"dash");
+paintWipe();
 if(syncOn())syncNow();
 checkUpdate(false);
 

@@ -22,6 +22,8 @@ var CAT_OUT = ['ค่าอาหาร', 'ค่าเดินทาง', '�
 var GROUPS = [['จำเป็น', ['ค่าอาหาร', 'ค่าเดินทาง', 'ที่พัก', 'โทรศัพท์/เน็ต', 'ของใช้']], ['ภาระ', ['ครอบครัว', 'ผ่อน/หนี้']],
               ['ใช้ตามใจ', ['สมาชิกรายเดือน', 'เติมเกม', 'เมม/โดเนท', 'แฟน/ของขวัญ', 'อื่นๆ']]];
 var SAVE = 'เงินเก็บ';
+var T_CYC = 'แอพ_รอบ'; /* hidden helper: start/end of every salary cycle, written by writeCycles_() */
+var OLD_CATS = ['ค่าโทรศัพท์', 'ค่าของใช้', 'ความบันเทิง']; /* category names that only exist before migrateCategories */
 
 function ss_() {
   var a = SpreadsheetApp.getActiveSpreadsheet();
@@ -60,11 +62,14 @@ function setup() {
   if (!key) { key = Utilities.getUuid().replace(/-/g, '').slice(0, 12); props.setProperty('SYNC_KEY', key); }
   setSetting_('รหัสซิงค์', key, 0);
 
-  var imported = importOldTransactions_();
+  /* never import on top of existing data */
+  var skipped = it.getLastRow() > 1 || done_('DONE_IMPORT');
+  var imported = skipped ? 0 : importOldTransactions_();
+  if (skipped || imported) markDone_('DONE_IMPORT');
   buildDashboard_();
   stampMissing_();
 
-  var msg = 'ตั้งค่าเสร็จแล้ว\n\nรหัสซิงค์: ' + key + '\n\nย้ายข้อมูลจากแท็บ Transaction มา ' + imported + ' รายการ\n' +
+  var msg = 'ตั้งค่าเสร็จแล้ว\n\nรหัสซิงค์: ' + key + '\n\n' + (skipped ? 'ไม่ได้ย้ายข้อมูลจากแท็บ Transaction (เคยย้ายแล้ว หรือ แอพ_รายการ มีข้อมูลอยู่แล้ว)' : 'ย้ายข้อมูลจากแท็บ Transaction มา ' + imported + ' รายการ') + '\n' +
             'ขั้นต่อไป: การทำให้ใช้งานได้ → การทำให้ใช้งานได้รายการใหม่ → เว็บแอป (ผู้ที่มีสิทธิ์เข้าถึง: ทุกคน)';
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) {}
@@ -92,14 +97,41 @@ function onEdit(e) {
   var now = new Date();
   if (name === T_NOTES) { for (var r = r0; r <= r1; r++) sh.getRange(r, 4).setValue(now); return; }
   var vals = sh.getRange(r0, 1, r1 - r0 + 1, H_ITEMS.length).getValues();
+  /* IDs used by rows outside the edited range: a copied/pasted row must not share one */
+  var taken = {}, last = sh.getLastRow();
+  if (last > 1) sh.getRange(2, 1, last - 1, 1).getValues().forEach(function (r, i) {
+    if ((i + 2 < r0 || i + 2 > r1) && r[0]) taken[String(r[0])] = 1;
+  });
   for (var i = 0; i < vals.length; i++) {
     var row = vals[i];
     if (!row[1] && !row[4]) continue;
     if (row[1] instanceof Date && row[1].getFullYear() > 2400) sh.getRange(r0 + i, 2).setValue(fixDate_(row[1]));
-    if (!row[0]) sh.getRange(r0 + i, 1).setValue('s' + now.getTime().toString(36) + i + Math.random().toString(36).slice(2, 6));
+    var id = String(row[0] || '');
+    if (!id || taken[id]) {
+      if (id && /^(fw|link):/.test(row[10])) sh.getRange(r0 + i, 11).setValue(''); /* the savings pair stays with the original */
+      id = newId_(i);
+      sh.getRange(r0 + i, 1).setValue(id);
+    }
+    taken[id] = 1;
     if (!row[2]) sh.getRange(r0 + i, 3).setValue('รายจ่าย');
     sh.getRange(r0 + i, 9).setValue(now);
   }
+  writeCycles_(false);
+}
+function newId_(i) { return 's' + Date.now().toString(36) + i + Math.random().toString(36).slice(2, 6); }
+
+/* two rows with the same ID (copied in the sheet): the later one gets a new ID. Call under the script lock. */
+function dedupeIds_() {
+  var sh = ss_().getSheetByName(T_ITEMS), seen = {}, now = new Date(), n = 0;
+  readItems_().forEach(function (x) {
+    if (!seen[x.id]) { seen[x.id] = 1; return; }
+    var id = newId_(x.row);
+    sh.getRange(x.row, 1).setValue(id);
+    sh.getRange(x.row, 9).setValue(now);
+    if (x.fw || x.link) sh.getRange(x.row, 11).setValue('');
+    seen[id] = 1; n++;
+  });
+  return n;
 }
 
 /* ---------------- web app ---------------- */
@@ -116,6 +148,7 @@ function handle_(e, body) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    dedupeIds_();
     if (body) apply_(body);
     return out_(dump_());
   } finally { lock.releaseLock(); }
@@ -194,13 +227,15 @@ function apply_(b) {
     });
   }
   if (b.settings) {
+    var budgetWon = false;
     ['budget', 'rec', 'goals'].forEach(function (k) {
       var s = b.settings[k]; if (!s) return;
       var cur = getSetting_(k);
-      if (!cur || (cur.u || 0) < (s.u || 0)) setSetting_(k, JSON.stringify(s.v), s.u || Date.now());
+      if (!cur || (cur.u || 0) < (s.u || 0)) { setSetting_(k, JSON.stringify(s.v), s.u || Date.now()); if (k === 'budget') budgetWon = true; }
     });
-    if (b.settings.budget) writeBudgets_();
+    if (budgetWon) writeBudgets_();
   }
+  try { writeCycles_(true); } catch (e) { Logger.log('writeCycles_: ' + e); }
 }
 
 function dump_() {
@@ -250,10 +285,19 @@ function repairDates() {
   return msg;
 }
 
+/* ---------------- guards for one-time functions ---------------- */
+function done_(flag) { return !!PropertiesService.getScriptProperties().getProperty(flag); }
+function markDone_(flag) { PropertiesService.getScriptProperties().setProperty(flag, new Date().toISOString()); }
+function refuse_(msg) { Logger.log(msg); try { SpreadsheetApp.getUi().alert(msg); } catch (e) {} return msg; }
+function hasTab_(prefix) { return ss_().getSheets().some(function (s) { return s.getName().indexOf(prefix) === 0; }); }
+function hasOldCats_(items) { return items.some(function (x) { return OLD_CATS.indexOf(x.c) >= 0; }); }
+/* migrateCategories was run before these flags existed: its backup tab, or data without any old name, counts */
+function migrated_(items) { return done_('DONE_MIGRATE') || hasTab_('แอพ_รายการ_ก่อนหมวดใหม่_') || (items.length > 0 && !hasOldCats_(items)); }
+
 /* ---------------- import from the old "Transaction" tab ---------------- */
 function importOldTransactions_() {
   var ss = ss_(), src = ss.getSheetByName('Transaction'), dst = ss.getSheetByName(T_ITEMS);
-  if (!src) return 0;
+  if (!src || done_('DONE_IMPORT') || dst.getLastRow() > 1) return 0;
   var v = src.getDataRange().getValues(), hr = -1, col = {};
   for (var r = 0; r < Math.min(v.length, 30) && hr < 0; r++) {
     var row = v[r].map(function (x) { return String(x).trim(); });
@@ -287,19 +331,89 @@ function importOldTransactions_() {
 /* ---------------- dashboard tab with formulas ---------------- */
 function rebuildDashboard() { buildDashboard_(); return 'สร้างหน้า แอพ_ภาพรวม ใหม่แล้ว'; }
 
-/* start / end of the period whose label month is the date in cell `m`
-   รอบเงินเดือน: from the salary date in that month to the day before the next salary (no salary that month → calendar month) */
-function periodStart_(m, D, T, C) {
-  return '=LET(ms,EOMONTH(' + m + ',-1)+1,me,EOMONTH(' + m + ',0),s,MINIFS(' + D + ',' + T + ',"รายรับ",' + C + ',"เงินเดือน",' + D + ',">="&ms,' + D + ',"<="&me),IF(OR($C$3="เดือนปฏิทิน",s=0),ms,s))';
+/* ---------------- salary cycles (same rule as the app's salaryMap/periodFor) ---------------- */
+function shiftMonth_(k, n) { var p = k.split('-'), m = +p[0] * 12 + (+p[1] - 1) + n; return Math.floor(m / 12) + '-' + pad_(m % 12 + 1); }
+function dayBefore_(ymd) { var p = ymd.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]) - 86400000).toISOString().slice(0, 10); }
+function dayAfter_(ymd) { var p = ymd.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]) + 86400000).toISOString().slice(0, 10); }
+/* label month -> salary date that starts it; `sal` is sorted and unique */
+function salaryMap_(sal) {
+  var dated = {}, map = {};
+  sal.forEach(function (d) { dated[d.slice(0, 7)] = 1; });
+  sal.forEach(function (s) {
+    var m = s.slice(0, 7);
+    if (!map[m]) { map[m] = s; return; }
+    var nx = shiftMonth_(m, 1), pv = shiftMonth_(m, -1);
+    if (!dated[nx] && !map[nx]) map[nx] = s;
+    else if (!map[nx] && !dated[pv] && !map[pv]) { /* !map[nx]: keeps labels in date order */ map[pv] = map[m]; map[m] = s; }
+  });
+  return map;
 }
-function periodEnd_(m, D, T, C) {
-  return '=LET(ms,EOMONTH(' + m + ',-1)+1,me,EOMONTH(' + m + ',0),s,MINIFS(' + D + ',' + T + ',"รายรับ",' + C + ',"เงินเดือน",' + D + ',">="&ms,' + D + ',"<="&me),n,MINIFS(' + D + ',' + T + ',"รายรับ",' + C + ',"เงินเดือน",' + D + ',">"&me),IF(OR($C$3="เดือนปฏิทิน",s=0),me,IF(n=0,DATE(2100,1,1),n-1)))';
+/* a cycle ends the day before the next salary, but never after the end of the month following its salary date
+   (unless the next salary is labelled the very next month: then nothing else could take the leftover days) */
+function cycleEnd_(map, keys, i) {
+  var s = map[keys[i]], p = s.slice(0, 7), cap = dayBefore_(shiftMonth_(p, 2) + '-01');
+  if (i + 1 >= keys.length) return cap;
+  var e = dayBefore_(map[keys[i + 1]]);
+  return e < cap || keys[i + 1] === shiftMonth_(keys[i], 1) ? e : cap;
+}
+/* one row {k, start, end} per label month, from the month before the first cycle to 3 years ahead.
+   A month with no days of its own has end < start. */
+function cycles_(items, todayKey) {
+  var sal = uniq_(items.filter(function (x) { return x.t === 'in' && x.c === 'เงินเดือน' && !x.w; }).map(function (x) { return x.d; })).sort();
+  if (!sal.length) return [];
+  var map = salaryMap_(sal), keys = Object.keys(map).sort(), out = [];
+  var now = todayKey || Utilities.formatDate(new Date(), tz_(), 'yyyy-MM');
+  var lastKey = keys[keys.length - 1], until = shiftMonth_(lastKey > now ? lastKey : now, 36);
+  for (var k = shiftMonth_(keys[0], -1); k <= until; k = shiftMonth_(k, 1)) {
+    var i = keys.indexOf(k), start, end;
+    if (i >= 0) { start = map[k]; end = cycleEnd_(map, keys, i); }
+    else { /* calendar month clipped to the neighbouring cycles; the month before a cycle also runs up to its salary */
+      var j = keys.length - 1; while (j >= 0 && keys[j] > k) j--;
+      var ms = k + '-01', me = dayBefore_(shiftMonth_(k, 1) + '-01');
+      var nx = keys[j + 1], after = j >= 0 ? dayAfter_(cycleEnd_(map, keys, j)) : ms, before = nx ? dayBefore_(map[nx]) : me;
+      start = after > ms ? after : ms;
+      end = nx && (k === shiftMonth_(nx, -1) || before < me) ? before : me;
+      if (start > end) { start = ms; end = dayBefore_(ms); }
+    }
+    out.push({ k: k, start: start, end: end });
+  }
+  return out;
+}
+/* refresh the helper table; create = false (simple trigger) only updates an existing one */
+function writeCycles_(create) {
+  var ss = ss_(), sh = ss.getSheetByName(T_CYC);
+  if (!ss.getSheetByName(T_ITEMS)) return;
+  if (!sh) {
+    if (!create) return;
+    var active = ss.getActiveSheet();
+    sh = ss.insertSheet(T_CYC, ss.getSheets().length);
+    sh.getRange(1, 1, 1, 3).setValues([['เดือน', 'เริ่ม', 'สิ้นสุด']]).setFontWeight('bold');
+    sh.hideSheet();
+    if (active) ss.setActiveSheet(active);
+  }
+  var rows = cycles_(readItems_()).map(function (r) { return [r.k + '-01', r.start, r.end]; });
+  var n = sh.getLastRow() - 1, cur = n > 0 ? sh.getRange(2, 1, n, 3).getValues() : [];
+  if (JSON.stringify(cur.map(function (r) { return r.map(ymd_); })) === JSON.stringify(rows)) return;
+  if (n > 0) sh.getRange(2, 1, n, 3).clearContent();
+  if (!rows.length) return;
+  if (sh.getMaxRows() < rows.length + 1) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
+  sh.getRange(2, 1, rows.length, 3).setValues(rows.map(function (r) { return r.map(serial_); })).setNumberFormat('dd/mm/yyyy');
+}
+
+/* start / end of the period whose label month is the date in cell `m`: looked up in แอพ_รอบ
+   (เดือนปฏิทิน chosen, or month not in the table → calendar month) */
+function periodStart_(m) {
+  return '=LET(ms,EOMONTH(' + m + ',-1)+1,x,IFERROR(VLOOKUP(ms,\'' + T_CYC + '\'!$A:$C,2,FALSE),""),IF(OR($C$3="เดือนปฏิทิน",x=""),ms,x))';
+}
+function periodEnd_(m) {
+  return '=LET(ms,EOMONTH(' + m + ',-1)+1,x,IFERROR(VLOOKUP(ms,\'' + T_CYC + '\'!$A:$C,3,FALSE),""),IF(OR($C$3="เดือนปฏิทิน",x=""),EOMONTH(' + m + ',0),x))';
 }
 
 function buildDashboard_() {
   var ss = ss_(), sh = ss.getSheetByName(T_DASH);
   if (sh) { sh.getCharts().forEach(function (c) { sh.removeChart(c); }); sh.clear(); sh.clearConditionalFormatRules(); sh.getDataRange().setDataValidation(null); try { sh.showColumns(1, sh.getMaxColumns()); } catch (e) {} }
   else sh = ss.insertSheet(T_DASH, 0);
+  writeCycles_(true); /* the formulas below look the periods up in it */
   var I = "'" + T_ITEMS + "'!";
   var D = I + '$B:$B', T = I + '$C:$C', C = I + '$D:$D', A = I + '$E:$E', W = I + '$H:$H';
   var R = function (start, end) { return D + ',">="&' + start + ',' + D + ',"<="&' + end; };
@@ -318,9 +432,9 @@ function buildDashboard_() {
     .setNote('รอบเงินเดือน = นับตั้งแต่วันที่เงินเดือนเข้า ถึงวันก่อนเงินเดือนก้อนถัดไป (ตรงกับแอพ)');
   /* hidden helpers: start/end of the selected period */
   sh.getRange('L1:M1').setValues([['เริ่ม', 'สิ้นสุด']]);
-  sh.getRange('L2').setFormula(periodStart_('$C$2', D, T, C)).setNumberFormat('dd/mm/yyyy');
-  sh.getRange('M2').setFormula(periodEnd_('$C$2', D, T, C)).setNumberFormat('dd/mm/yyyy');
-  sh.getRange('B9').setFormula('="ช่วง: "&TEXT($L$2,"d/m/yyyy")&" – "&IF($M$2>DATE(2099,1,1),"ปัจจุบัน",TEXT($M$2,"d/m/yyyy"))').setFontColor('#666666');
+  sh.getRange('L2').setFormula(periodStart_('$C$2')).setNumberFormat('dd/mm/yyyy');
+  sh.getRange('M2').setFormula(periodEnd_('$C$2')).setNumberFormat('dd/mm/yyyy');
+  sh.getRange('B9').setFormula('=IF($M$2<$L$2,"ช่วง: รวมอยู่ในรอบเงินเดือนก่อนหน้า","ช่วง: "&TEXT($L$2,"d/m/yyyy")&" – "&TEXT($M$2,"d/m/yyyy"))').setFontColor('#666666');
 
   var inF = 'SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(s0, s1) + ')';
   var allOut = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(s0, s1) + ')';
@@ -371,8 +485,8 @@ function buildDashboard_() {
   for (var i = 0; i < 12; i++) {
     var r = mr + 1 + i, m0 = '$L' + r, m1 = '$M' + r;
     sh.getRange(r, 2).setFormula('=EDATE($C$2,' + (i - 11) + ')').setNumberFormat('mmm yy');
-    sh.getRange(r, 12).setFormula(periodStart_('$B' + r, D, T, C)).setNumberFormat('dd/mm/yyyy');
-    sh.getRange(r, 13).setFormula(periodEnd_('$B' + r, D, T, C)).setNumberFormat('dd/mm/yyyy');
+    sh.getRange(r, 12).setFormula(periodStart_('$B' + r)).setNumberFormat('dd/mm/yyyy');
+    sh.getRange(r, 13).setFormula(periodEnd_('$B' + r)).setNumberFormat('dd/mm/yyyy');
     sh.getRange(r, 3).setFormula('=SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(m0, m1) + ')');
     sh.getRange(r, 4).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + R(m0, m1) + ')');
     sh.getRange(r, 5).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน",' + R(m0, m1) + ')');
@@ -453,6 +567,11 @@ function planMatch_(items, targets, tabName, month, now) {
 }
 function matchMonthTabs() {
   var ss = ss_(), it = ss.getSheetByName(T_ITEMS);
+  if (migrated_(readItems_())) return refuse_('ย้ายหมวดใหม่ไปแล้ว จึงใช้ matchMonthTabs ไม่ได้ (หมวดในแท็บรายเดือนเก่าไม่ตรงกับหมวดใหม่) — ไม่ได้แก้ข้อมูลใด ๆ');
+  if (done_('DONE_MATCH') || hasTab_('แอพ_รายการ_สำรอง_')) return refuse_('เคยรัน matchMonthTabs ไปแล้ว — ไม่ได้แก้ข้อมูลใด ๆ');
+  var ui;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) { return refuse_('ต้องรันจากหน้าชีตที่เปิดอยู่ เพื่อกดยืนยันก่อน'); }
+  if (ui.alert('ยืนยันการปรับยอดตามแท็บรายเดือน', 'รายการที่ยอดไม่ตรงกับแท็บรายเดือนเก่าจะถูกลบและแทนด้วยยอดรวม (สำรองแท็บ แอพ_รายการ ไว้ก่อน) ดำเนินการต่อไหม?', ui.ButtonSet.YES_NO) !== ui.Button.YES) return 'ยกเลิก ไม่ได้แก้ข้อมูล';
   var stamp = Utilities.formatDate(new Date(), tz_(), 'yyyyMMdd-HHmm');
   it.copyTo(ss).setName('แอพ_รายการ_สำรอง_' + stamp);
   var items = readItems_(), now = Date.now(), delIds = {}, adds = [], log = [];
@@ -467,6 +586,7 @@ function matchMonthTabs() {
   if (adds.length) it.getRange(it.getLastRow() + 1, 1, adds.length, H_ITEMS.length).setValues(adds.map(itemRow_));
   it.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
   var nn = importMonthNotes_();
+  markDone_('DONE_MATCH');
   var msg = 'ปรับให้ตรงแท็บรายเดือนแล้ว\nแทนที่ ' + rows.length + ' รายการ ด้วยยอดรวม ' + adds.length + ' รายการ\nนำบันทึกประจำเดือนเข้า ' + nn + ' เดือน\nสำรองไว้ที่แท็บ แอพ_รายการ_สำรอง_' + stamp + '\n\n' + log.join('\n');
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.split('\n\n')[0]); } catch (e) {}
@@ -535,7 +655,8 @@ function reclass_(x) {
   return r;
 }
 function migrateCategories() {
-  var ss = ss_(), it = ss.getSheetByName(T_ITEMS);
+  var ss = ss_(), it = ss.getSheetByName(T_ITEMS), have = readItems_();
+  if (done_('DONE_MIGRATE') || !hasOldCats_(have)) return refuse_('ย้ายหมวดใหม่ไปแล้ว (ไม่มีชื่อหมวดเก่าเหลืออยู่) — ไม่ได้แก้ข้อมูลใด ๆ');
   var stamp = Utilities.formatDate(new Date(), tz_(), 'yyyyMMdd-HHmm');
   it.copyTo(ss).setName('แอพ_รายการ_ก่อนหมวดใหม่_' + stamp);
   var items = readItems_(), now = Date.now(), moved = 0, log = [];
@@ -556,6 +677,7 @@ function migrateCategories() {
   it.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
   applyCatRule_(it);
   buildDashboard_();
+  markDone_('DONE_MIGRATE');
   var msg = 'ย้ายเข้าหมวดใหม่แล้ว ' + moved + ' รายการ · จับคู่ดึงเงินเก็บมาจ่าย ' + pairs + ' คู่\nสำรองไว้ที่แท็บ แอพ_รายการ_ก่อนหมวดใหม่_' + stamp + '\n\n' + log.join('\n');
   Logger.log(msg);
   try { SpreadsheetApp.getUi().alert(msg.split('\n\n')[0]); } catch (e) {}
