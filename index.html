@@ -635,7 +635,10 @@ const todayKey=()=>keyForDate(ymd(new Date()));
 const pLabel=p=>{const f=d=>{const x=parse(d);return x.getDate()+" "+MONS[x.getMonth()]};if(p.none){const x=parse(p.cover+"-01");return `รวมอยู่ในรอบเงินเดือน ${MONS[x.getMonth()]} ${x.getFullYear()+543}`}
   if(!p.cycle&&(p.start!==p.k+"-01"||p.end!==lastDay(p.k)))return `${f(p.start)} – ${f(p.end)} (ยังไม่มีเงินเดือนในเดือนนี้)`;
   return p.cycle?`รอบเงินเดือน ${f(p.start)} – ${p.open?"ปัจจุบัน":f(p.end)}`:`เดือนปฏิทิน 1 – ${parse(p.end).getDate()} ${MONS[parse(p.end).getMonth()]}`+(pmode==="cycle"?" (ยังไม่มีเงินเดือนในเดือนนี้)":"")};
-const sumOf=(list,t,c)=>list.filter(x=>x.t===t&&(c==null||x.c===c)).reduce((s,x)=>s+val(x),0);
+/* an expense paid from savings and its linked withdrawal cancel out: keep both out of the regular totals */
+const paired=x=>!!(x.fw||x.link),reg=x=>!paired(x);
+const fromSave=l=>l.filter(x=>x.fw&&x.t==="out").reduce((s,x)=>s+x.a,0);
+const sumOf=(list,t,c)=>list.filter(x=>x.t===t&&(c==null||x.c===c)&&reg(x)).reduce((s,x)=>s+val(x),0);
 const prevKey=()=>{const m=new Date(view.getFullYear(),view.getMonth()-1,1);return m.getFullYear()+"-"+pad(m.getMonth()+1)};
 const isCurMonth=()=>{const p=curP(),t=ymd(new Date());return t>=p.start&&t<=p.end};
 const jarName=id=>{const g=goals.find(g=>g.id===id);return g?g.name:"ไม่ระบุกระปุก"};
@@ -648,7 +651,7 @@ function crow(t,c,v,n,max,pv){
   let w,bc;
   if(b){w=Math.min(100,v/b*100);bc=ov?"var(--out)":v/b>.8?"var(--warn)":"var(--in)"}else{w=max?v/max*100:0;bc=color(t,c)}
   const fsv=t==="out"&&c!==SAVE?ofMonth().filter(x=>x.c===c&&x.fw).reduce((s,x)=>s+x.a,0):0;
-  const sub=[t==="out"&&c!==SAVE?groupOf(c):"",n?n+" รายการ":"ยังไม่มีรายการ",fsv?"ใช้เงินเก็บ "+fmt(fsv):"",b?(ov?"เกินงบ "+fmt(v-b):"งบ "+fmt(b)+" · เหลือ "+fmt(b-v)):""].filter(Boolean).join(" · ");
+  const sub=[t==="out"&&c!==SAVE?groupOf(c):"",n?n+" รายการ":"ยังไม่มีรายการ",fsv?"+ จ่ายจากเงินเก็บ "+fmt(fsv)+" (แยกไว้)":"",b?(ov?"เกินงบ "+fmt(v-b):"งบ "+fmt(b)+" · เหลือ "+fmt(b-v)):""].filter(Boolean).join(" · ");
   return `<button class="crow" data-t="${t}" data-c="${esc(c)}"><i class="dot" style="background:${color(t,c)}"></i><span class="nm">${esc(c)}<small${ov?' style="color:var(--out)"':""}>${sub}${cmp}</small></span><span class="amt num"${ov?' style="color:var(--out)"':""}>${fmt(v)}</span><span class="chev">&#8250;</span><span class="bar"><i style="width:${w}%;background:${bc}"></i></span></button>`;
 }
 function renderDash(){
@@ -663,11 +666,11 @@ function renderDash(){
   if(isCurMonth()){const p=curP(),tt=ymd(new Date()),endD=p.open?addDays(p.expect,-1):p.end,left=Math.max(1,Math.round((parse(endD)-parse(tt))/864e5)+1);
     $("daily").hidden=false;$("daily").textContent=bal>0?`เหลืออีก ${left} วัน · ใช้ได้วันละ ${fmt(Math.floor(bal/left))}`:`ใช้เกินรายรับแล้ว ${fmt(-bal)} · เหลืออีก ${left} วัน`}
   else $("daily").hidden=true;
-  $("splitL").innerHTML=tin||tout||tsave?`<span style="--c:#c5221f">ใช้ไป ${pc(tout)}</span><span style="--c:#1a5fd0">ออม ${pc(tsave)}</span><span style="--c:#18803a">เหลือ ${pc(left)}</span>`:"ยังไม่มีข้อมูลเดือนนี้";
+  $("splitL").innerHTML=tin||tout||tsave?`<span style="--c:#c5221f">ใช้ไป ${pc(tout)}</span><span style="--c:#1a5fd0">ออม ${pc(tsave)}</span><span style="--c:#18803a">เหลือ ${pc(left)}</span>`+(fromSave(mon)?`<span style="--c:#7b5cd6">จ่ายจากเงินเก็บ ${fmt(fromSave(mon))} (แยกไว้ ไม่นับในรายจ่าย)</span>`:""):"ยังไม่มีข้อมูลเดือนนี้";
   // expenses
   const pp=periodFor(prevKey()),prev=all().filter(x=>inP(x,pp));
   const rows=CATS.out.filter(([c])=>c!==SAVE).map(([c])=>[c,sumOf(mon,"out",c),mon.filter(x=>x.t==="out"&&x.c===c).length]).sort((a,b)=>b[1]-a[1]);
-  const max=Math.max(...rows.map(r=>r[1]),1),used=rows.filter(r=>r[1]>0||budgets[r[0]]),zero=rows.filter(r=>!(r[1]>0||budgets[r[0]]));
+  const max=Math.max(...rows.map(r=>r[1]),1),used=rows.filter(r=>r[1]>0||budgets[r[0]]||fromSave(mon.filter(x=>x.c===r[0]))),zero=rows.filter(r=>!(r[1]>0||budgets[r[0]]||fromSave(mon.filter(x=>x.c===r[0]))));
   const shown=showZero?rows:used;
   $("cOut").innerHTML=shown.length?shown.map(([c,v,n])=>crow("out",c,v,n,max,sumOf(prev,"out",c))).join(""):`<div class="empty">ยังไม่มีรายจ่ายเดือนนี้</div>`;
   $("moreCats").hidden=!zero.length;
@@ -682,8 +685,8 @@ function renderDash(){
   $("cIn").innerHTML=irows.length?irows.map(([c,v,n])=>crow("in",c,v,n,imax,sumOf(prev,"in",c))).join(""):`<button class="crow" data-t="in" data-c="เงินเดือน"><i class="dot" style="background:var(--line)"></i><span class="nm">ยังไม่มีรายรับเดือนนี้<small>แตะเพื่อเพิ่ม</small></span><span></span><span class="chev">&#8250;</span></button>`;
   $("inTot").textContent=fmt(tin);
   // savings
-  const y=view.getFullYear(),ysave=all().filter(x=>x.t==="out"&&x.c===SAVE&&x.d.startsWith(y+"-")).reduce((s,x)=>s+val(x),0);
-  $("cSave").innerHTML=crow("out",SAVE,tsave,mon.filter(x=>x.t==="out"&&x.c===SAVE).length,0).replace('<span class="bar"><i style="width:0%','<span class="bar" hidden><i style="width:0%');
+  const y=view.getFullYear(),ysave=all().filter(x=>x.t==="out"&&x.c===SAVE&&x.d.startsWith(y+"-")&&reg(x)).reduce((s,x)=>s+val(x),0);
+  $("cSave").innerHTML=crow("out",SAVE,tsave,mon.filter(x=>x.t==="out"&&x.c===SAVE&&reg(x)).length,0).replace('<span class="bar"><i style="width:0%','<span class="bar" hidden><i style="width:0%');
   $("yrSave").textContent="ทั้งปี "+fmt(ysave);
   renderGroups($("grpCard"),mon);
   renderRecBanner();renderQuick();renderGoals();
@@ -704,13 +707,13 @@ function subOf(x){
 }
 const parentOf=x=>x&&x.link?(items.find(y=>y.id===x.link)||x):x;
 function topSubs(t,c,n){const m=new Map();items.filter(x=>x.t===t&&x.c===c&&!x.link).forEach(x=>{const s=subOf(x);if(s!=="ไม่ระบุ")m.set(s,(m.get(s)||0)+1)});return [...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,n).map(e=>e[0])}
-function subRows(list,t,c){const m=new Map();list.filter(x=>x.t===t&&x.c===c).forEach(x=>{const s=subOf(x),o=m.get(s)||{s,n:0,v:0,fs:0};o.n++;o.v+=val(x);if(x.fw)o.fs+=x.a;m.set(s,o)});return [...m.values()].sort((a,b)=>b.v-a.v)}
+function subRows(list,t,c){const m=new Map();list.filter(x=>x.t===t&&x.c===c).forEach(x=>{const s=subOf(x),o=m.get(s)||{s,n:0,v:0,fs:0};o.n++;if(reg(x))o.v+=val(x);if(x.fw)o.fs+=x.a;m.set(s,o)});return [...m.values()].sort((a,b)=>(b.v+b.fs)-(a.v+a.fs))}
 function last6(){const r=[];for(let i=5;i>=0;i--){const m=new Date(view.getFullYear(),view.getMonth()-i,1);r.push(periodFor(m.getFullYear()+"-"+pad(m.getMonth()+1)))}return r}
 function subTable(t,c,period){
   const mon=all().filter(x=>inP(x,period)),rows=subRows(mon,t,c),ps=last6(),tot=rows.reduce((s,r)=>s+r.v,0);
   if(!rows.length)return `<div class="empty">ยังไม่มีรายการในหมวดนี้</div>`;
   return `<table class="rt sub"><tr><th>รายการย่อย</th><th>ครั้ง</th><th>รวม</th><th class="hc">6 เดือน</th></tr>`+rows.map(r=>{
-    const hist=ps.map(p=>all().filter(x=>inP(x,p)&&x.t===t&&x.c===c&&subOf(x)===r.s).reduce((s,x)=>s+val(x),0)),mx=Math.max(...hist,1);
+    const hist=ps.map(p=>all().filter(x=>inP(x,p)&&x.t===t&&x.c===c&&subOf(x)===r.s&&reg(x)).reduce((s,x)=>s+val(x),0)),mx=Math.max(...hist,1);
     const spark=`<svg class="spark" viewBox="0 0 60 18" aria-hidden="true">${hist.map((v,i)=>`<rect x="${i*10+1}" y="${18-v/mx*16}" width="7" height="${v/mx*16}" rx="1" fill="${i===5?color(t,c):"var(--line)"}"/>`).join("")}</svg>`;
     return `<tr data-sub="${esc(r.s)}"><td>${esc(r.s)}${r.fs?` <span class="fromsave">เงินเก็บ ${fmt(r.fs)}</span>`:""}</td><td class="num">${r.n}</td><td class="num">${fmt(r.v)}<br><small style="color:var(--mute)">${tot?Math.round(r.v/tot*100):0}%</small></td><td class="hc">${spark}<br><small class="num" style="color:var(--mute)">${fmt(hist.reduce((a,b)=>a+b,0))}</small></td></tr>`}).join("")+`</table>`;
 }
@@ -924,15 +927,15 @@ function drawCash(){
   sv.innerHTML=g;
   const bal=tin-tout-tsave;
   const fsv=mon.filter(x=>x.fw).reduce((s,x)=>s+x.a,0);
-  $("cfNote").textContent=tin||tout||tsave?`คงเหลือ ${bal<0?"-":""}${fmt(Math.abs(bal))} · รายจ่ายรวมเงินเก็บ ${fmt(tout+tsave)}`+(fsv?` · ดึงเงินเก็บมาจ่าย ${fmt(fsv)}`:""):"ยังไม่มีข้อมูลเดือนนี้";
+  $("cfNote").textContent=tin||tout||tsave?`คงเหลือ ${bal<0?"-":""}${fmt(Math.abs(bal))} · รายจ่ายรวมเงินเก็บ ${fmt(tout+tsave)}`+(fsv?` · จ่ายจากเงินเก็บ ${fmt(fsv)} (แยกไว้ ไม่นับในรายจ่าย)`:""):"ยังไม่มีข้อมูลเดือนนี้";
   $("cfLab").textContent=MONS[view.getMonth()]+" "+(view.getFullYear()+543);
 }
 const cfRO=new ResizeObserver(()=>{if(cur==="chart"&&chMode==="month")drawCash()});cfRO.observe($("cfFig"));
 function renderSubsAll(){
   const mon=ofMonth(),P=curP();
-  const cats=CATS.out.filter(([c])=>c!==SAVE).map(([c])=>[c,sumOf(mon,"out",c)]).filter(r=>r[1]>0).sort((a,b)=>b[1]-a[1]);
+  const cats=CATS.out.filter(([c])=>c!==SAVE).map(([c])=>[c,sumOf(mon,"out",c)]).filter(r=>r[1]>0||fromSave(mon.filter(x=>x.c===r[0]))).sort((a,b)=>b[1]-a[1]);
   const fsv=mon.filter(x=>x.fw).reduce((s,x)=>s+x.a,0);
-  $("subsAll").innerHTML=(fsv?`<div class="gcard" style="color:var(--sv);font-weight:600">รอบนี้ดึงเงินเก็บมาจ่าย ${fmt(fsv)}</div>`:"")+
+  $("subsAll").innerHTML=(fsv?`<div class="gcard" style="color:var(--sv);font-weight:600">รอบนี้จ่ายจากเงินเก็บ ${fmt(fsv)} · แยกไว้ ไม่นับในยอดด้านล่าง</div>`:"")+
     (cats.length?cats.map(([c,v])=>`<div class="subsec"><h4 data-c="${esc(c)}"><span><i style="background:${color("out",c)}"></i>${esc(c)} <small style="color:var(--mute);font-weight:400">${groupOf(c)}</small></span><span class="num">${fmt(v)} ›</span></h4>${subTable("out",c,P)}</div>`).join(""):`<div class="empty">ยังไม่มีรายจ่ายในรอบนี้</div>`);
 }
 $("subsAll").addEventListener("click",e=>{const h=e.target.closest("h4[data-c]");if(h)openCat("out",h.dataset.c)});
@@ -984,7 +987,7 @@ function renderNote(){
   $("nTitle").textContent="บันทึก "+MONF[view.getMonth()]+" "+(view.getFullYear()+543);
   if(document.activeElement!==$("nSum"))$("nSum").value=n.s||"";
   if(document.activeElement!==$("nSave"))$("nSave").value=n.v||"";
-  const sv={};all().filter(x=>x.t==="out"&&x.c===SAVE).forEach(x=>{const m=x.d.slice(0,7);sv[m]=(sv[m]||0)+val(x)});
+  const sv={};all().filter(x=>x.t==="out"&&x.c===SAVE&&reg(x)).forEach(x=>{const m=x.d.slice(0,7);sv[m]=(sv[m]||0)+val(x)});
   autoSummary();
   $("nSaveAmt").textContent="· เดือนนี้เก็บได้ "+fmt(sv[k]||0);
   const ks=[...new Set([...Object.keys(notes).filter(k=>notes[k].s||notes[k].v),...Object.keys(sv)])].sort().reverse();
@@ -1151,7 +1154,7 @@ function setTotal(t,c,want){
   if(demo){demo=false;items=[]}
   const k=mkey(),mid="m-"+k+"-"+t+"-"+c;
   if(curP().none){toast("เดือนนี้ไม่มีช่วงของตัวเอง แก้ยอดที่รอบเงินเดือนที่รวมเดือนนี้ไว้");renderCat();return}
-  const P=curP(),others=items.filter(x=>inP(x,P)&&x.t===t&&x.c===c&&x.id!==mid).reduce((s,x)=>s+val(x),0);
+  const P=curP(),others=items.filter(x=>inP(x,P)&&x.t===t&&x.c===c&&x.id!==mid&&reg(x)).reduce((s,x)=>s+val(x),0);
   const man=Math.round((want-others)*100)/100;
   if(man<0){toast("ยอดต้องไม่น้อยกว่ารายการที่บันทึกไว้แล้ว "+fmt(others));renderCat();return}
   const old=items.find(x=>x.id===mid);
@@ -1247,7 +1250,7 @@ $("form").onsubmit=e=>{e.preventDefault();
 let cs=null;
 function openCat(t,c){cs={t,c,sub:""};renderCat();openSheet("cscrim")}
 function renderCat(){
-  if(!cs)return;const {t,c}=cs,mon0=ofMonth().filter(x=>x.t===t&&x.c===c).sort((a,b)=>b.d.localeCompare(a.d)),v=mon0.reduce((s,x)=>s+val(x),0);
+  if(!cs)return;const {t,c}=cs,mon0=ofMonth().filter(x=>x.t===t&&x.c===c).sort((a,b)=>b.d.localeCompare(a.d)),v=mon0.filter(reg).reduce((s,x)=>s+val(x),0);
   $("csSubs").innerHTML=subTable(t,c,curP());
   $("csSubs").querySelectorAll("tr[data-sub]").forEach(r=>r.setAttribute("aria-selected",r.dataset.sub===cs.sub));
   const mon=cs.sub?mon0.filter(x=>subOf(x)===cs.sub):mon0;$("csListLab").textContent=cs.sub?"รายการของ “"+cs.sub+"” (แตะอีกครั้งเพื่อดูทั้งหมด)":"ทุกรายการ";
@@ -1341,7 +1344,7 @@ $("copyCsv").onclick=async()=>{
 if(location.protocol==="https:"&&"serviceWorker" in navigator&&(/github\.io$/.test(location.hostname)||(!window.Capacitor&&!/claude/.test(location.hostname)))){try{navigator.serviceWorker.register("sw.js").catch(()=>{})}catch(e){}}
 
 /* ---------- versions & updates ---------- */
-const WEB_BUILD="23";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
+const WEB_BUILD="24";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
 let nativeBuild=null;
 async function checkUpdate(manual){
   const App=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App;
