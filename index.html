@@ -170,7 +170,7 @@ h2.sec span{color:var(--ink)}
   <h2 class="sec">เงินเก็บ <span class="num" id="yrSave"></span></h2>
   <div class="card" id="cSave"></div>
 
-  <h2 class="sec">เป้าหมายเงินเก็บ <span class="num" id="goalTot"></span></h2>
+  <h2 class="sec">เป้าหมายเงินเก็บ <span class="num" id="goalTot"></span> <button type="button" id="setSave" style="font:inherit;font-size:13px;font-weight:600;color:var(--sv);background:none;border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer">ตั้งยอดจริง</button></h2>
   <div class="card"><div id="goals"></div><button class="more" id="goalAdd">+ เพิ่มเป้าหมาย / กระปุกเงินเก็บ</button></div>
 </section>
 
@@ -692,6 +692,7 @@ function renderDash(){
   renderRecBanner();renderQuick();renderGoals();
 }
 $("moreCats").onclick=()=>{showZero=!showZero;renderDash()};
+$("setSave").onclick=()=>{const tot=jarSaved("")+goals.reduce((s,g)=>s+jarSaved(g.id),0);const v=prompt("เงินเก็บเหลืออยู่จริงเท่าไร (บาท)\nแอพจะเพิ่มรายการปรับยอดให้ ไม่กระทบยอดคงเหลือของเงินใช้\nตอนนี้ในแอพ: "+fmt(tot),"0");if(v===null)return;const w=num(v);if(!(w>=0))return toast("ใส่ตัวเลขให้ถูก");setSaveTo(w)};
 for(const id of ["cOut","cIn","cSave"])$(id).addEventListener("click",e=>{const r=e.target.closest(".crow");if(r)openCat(r.dataset.t,r.dataset.c)});
 
 /* ---------- sub-items ---------- */
@@ -706,6 +707,19 @@ function subOf(x){
   return w?w.slice(0,18):"ไม่ระบุ";
 }
 const parentOf=x=>x&&x.link?(items.find(y=>y.id===x.link)||x):x;
+/* "ปรับยอดเงินเก็บ": a savings correction that fixes the saved total without touching the month's cash (link:"adj" keeps it out of regular totals) */
+const isAdj=x=>!!x&&x.link==="adj";
+function openItem(x){if(isAdj(x)){if(confirm("รายการนี้คือการปรับยอดเงินเก็บ "+(x.w?"−":"+")+fmt(x.a)+"\nลบรายการนี้ไหม?"))remove(x.id);return}openForm(parentOf(x))}
+function setSaveTo(want){
+  if(demo){demo=false;items=[]}
+  const d=ymd(new Date()),jars=[""].concat(goals.map(g=>g.id)),bal={};jars.forEach(j=>bal[j]=jarSaved(j));
+  const tgt={};jars.forEach(j=>tgt[j]=Math.max(0,bal[j]));            /* no jar can stay below zero */
+  let pos=jars.filter(j=>j).reduce((s,j)=>s+tgt[j],0);
+  if(want>=pos)tgt[""]=want-pos;else{tgt[""]=0;let cut=pos-want;for(const j of jars.filter(j=>j)){const c=Math.min(cut,tgt[j]);tgt[j]-=c;cut-=c}}
+  let n=0;for(const j of jars){const dl=Math.round((tgt[j]-bal[j])*100)/100;if(!dl)continue;
+    const x={id:uid(),t:"out",c:SAVE,a:Math.abs(dl),d,n:"ปรับยอดเงินเก็บให้ตรงจริง",link:"adj",ts:Date.now()};if(dl<0)x.w=1;if(j)x.j=j;upsert(x);n++}
+  toast(n?"ตั้งยอดเงินเก็บเป็น "+fmt(want)+" แล้ว":"ยอดตรงอยู่แล้ว");
+}
 function topSubs(t,c,n){const m=new Map();items.filter(x=>x.t===t&&x.c===c&&!x.link).forEach(x=>{const s=subOf(x);if(s!=="ไม่ระบุ")m.set(s,(m.get(s)||0)+1)});return [...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,n).map(e=>e[0])}
 function subRows(list,t,c){const m=new Map();list.filter(x=>x.t===t&&x.c===c).forEach(x=>{const s=subOf(x),o=m.get(s)||{s,n:0,v:0,fs:0};o.n++;if(reg(x))o.v+=val(x);if(x.fw)o.fs+=x.a;m.set(s,o)});return [...m.values()].sort((a,b)=>(b.v+b.fs)-(a.v+a.fs))}
 function last6(){const r=[];for(let i=5;i>=0;i--){const m=new Date(view.getFullYear(),view.getMonth()-i,1);r.push(periodFor(m.getFullYear()+"-"+pad(m.getMonth()+1)))}return r}
@@ -820,7 +834,7 @@ function renderGoals(){
     return `<button class="goal" data-g="${esc(g.id)}"><div class="gh"><span>${esc(g.name)}</span><span class="num">${fmt(sv)}${tg?` <small style="color:var(--mute);font-weight:400">/ ${fmt(tg)}</small>`:""}</span></div>${tg?`<div class="bar"><i style="width:${p}%"></i></div>`:""}<div class="gs">${tg?Math.round(p)+"% · ":""}${info}</div></button>`}).join("");
   const looseRow=loose?`<div class="goal" style="cursor:default"><div class="gh"><span style="color:var(--mute)">เงินเก็บที่ยังไม่ระบุกระปุก</span><span class="num">${fmt(loose)}</span></div></div>`:"";
   $("goals").innerHTML=html+looseRow||`<div class="empty">ตั้งเป้า เช่น เงินฉุกเฉิน ฿50,000 แล้วเวลาลงเงินเก็บให้เลือกกระปุกนี้</div>`;
-  $("goalTot").textContent=goals.length||loose?"รวม "+fmt(goals.reduce((s,g)=>s+jarSaved(g.id),0)+loose):"";
+  $("goalTot").textContent=goals.length||loose||items.some(x=>x.c===SAVE)?"รวม "+fmt(goals.reduce((s,g)=>s+jarSaved(g.id),0)+loose):"";
 }
 let gEdit=null;
 function openGoal(g){gEdit=g||null;$("gTitle").textContent=g?"แก้เป้าหมาย":"เพิ่มเป้าหมาย / กระปุก";$("gName").value=g?g.name:"";$("gTarget").value=g&&g.target?g.target:"";
@@ -850,7 +864,7 @@ function renderTx(){
   const sign=x=>(sgn(x)>0?"+":"−")+fmt(x.a);
   const det0=x=>x.c===SAVE?[x.w?"ถอนออกมาใช้":"ฝาก",x.j||goals.length?jarName(x.j):"",x.n].filter(Boolean).join(" · "):(x.n||"—");
   const det=x=>{const sb=x.c!==SAVE&&subOf(x)!=="ไม่ระบุ"&&!(x.n||"").toLowerCase().includes(subOf(x).toLowerCase())?subOf(x):"";
-    return [x.link?"ดึงเงินเก็บไปจ่าย":"",sb,sb&&!x.n?"":det0(x),x.fw?"จ่ายจากเงินเก็บ":""].filter(Boolean).join(" · ")||"—"};
+    return [isAdj(x)?"ปรับยอดเงินเก็บ (ไม่กระทบเงินใช้)":x.link?"ดึงเงินเก็บไปจ่าย":"",sb,sb&&!x.n?"":det0(x),x.fw?"จ่ายจากเงินเก็บ":""].filter(Boolean).join(" · ")||"—"};
   const row=(x,sub)=>`<button class="tx${sub?" sub":""}" data-id="${esc(x.id)}"><i class="dot" style="background:${color(x.t,x.c)}"></i><span><b>${esc(sub?(x.n||x.c):x.c)}</b><small>${esc(sub?thd(x.d):det(x))}</small></span><span class="a num ${sgn(x)>0?"in":"out"}">${sign(x)}</span></button>`;
   const grouping=!fc.value&&!q;
   $("list").innerHTML=list.length?Object.keys(g).map(d=>{
@@ -874,7 +888,7 @@ $("list").onclick=e=>{
   const gr=e.target.closest(".grp");if(gr){const k=gr.dataset.g;openGroups.has(k)?openGroups.delete(k):openGroups.add(k);renderTx();return}
   const r=e.target.closest(".tx");if(!r)return;
   if(demo)return toast("นี่คือข้อมูลตัวอย่าง ลองเพิ่มรายการของคุณเอง");
-  openForm(parentOf(items.find(x=>x.id===r.dataset.id)))};
+  openItem(items.find(x=>x.id===r.dataset.id))};
 
 /* ---------- charts ---------- */
 let nMonths=6;
@@ -1264,7 +1278,7 @@ function renderCat(){
   const showB=t==="out"&&c!==SAVE;$("csBud").hidden=$("csBudLab").hidden=!showB;
   if(document.activeElement!==$("csBud"))$("csBud").value=b?fmt(b):"";
 }
-$("csList").onclick=e=>{const r=e.target.closest(".tx");if(!r)return;if(demo)return toast("นี่คือข้อมูลตัวอย่าง ลองเพิ่มรายการของคุณเอง");closeSheet("cscrim");openForm(parentOf(items.find(x=>x.id===r.dataset.id)))};
+$("csList").onclick=e=>{const r=e.target.closest(".tx");if(!r)return;if(demo)return toast("นี่คือข้อมูลตัวอย่าง ลองเพิ่มรายการของคุณเอง");closeSheet("cscrim");openItem(items.find(x=>x.id===r.dataset.id))};
 $("csAdd").onclick=()=>{const p=cs;closeSheet("cscrim");openForm(null,p);if(p.sub)$("sub").value=p.sub};
 $("csSubs").onclick=e=>{const r=e.target.closest("tr[data-sub]");if(!r)return;cs.sub=cs.sub===r.dataset.sub?"":r.dataset.sub;renderCat()};
 moneyInput($("csheet"),(i,v)=>{
@@ -1344,7 +1358,7 @@ $("copyCsv").onclick=async()=>{
 if(location.protocol==="https:"&&"serviceWorker" in navigator&&(/github\.io$/.test(location.hostname)||(!window.Capacitor&&!/claude/.test(location.hostname)))){try{navigator.serviceWorker.register("sw.js").catch(()=>{})}catch(e){}}
 
 /* ---------- versions & updates ---------- */
-const WEB_BUILD="24";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
+const WEB_BUILD="25";const APK_URL="https://github.com/Treenartbet/rayrub-rayjai/releases/download/latest/rayrub-rayjai.apk";
 let nativeBuild=null;
 async function checkUpdate(manual){
   const App=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App;
