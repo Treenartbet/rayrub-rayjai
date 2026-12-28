@@ -415,7 +415,8 @@ function buildDashboard_() {
   else sh = ss.insertSheet(T_DASH, 0);
   writeCycles_(true); /* the formulas below look the periods up in it */
   var I = "'" + T_ITEMS + "'!";
-  var D = I + '$B:$B', T = I + '$C:$C', C = I + '$D:$D', A = I + '$E:$E', W = I + '$H:$H';
+  var D = I + '$B:$B', T = I + '$C:$C', C = I + '$D:$D', A = I + '$E:$E', W = I + '$H:$H', K = I + '$K:$K';
+  var NP = ',' + K + ',"="'; /* rows not paired with a savings withdrawal (expense paid from savings + its withdrawal cancel out) */
   var R = function (start, end) { return D + ',">="&' + start + ',' + D + ',"<="&' + end; };
   var s0 = '$L$2', s1 = '$M$2';
 
@@ -437,10 +438,11 @@ function buildDashboard_() {
   sh.getRange('B9').setFormula('=IF($M$2<$L$2,"ช่วง: รวมอยู่ในรอบเงินเดือนก่อนหน้า","ช่วง: "&TEXT($L$2,"d/m/yyyy")&" – "&TEXT($M$2,"d/m/yyyy"))').setFontColor('#666666');
 
   var inF = 'SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(s0, s1) + ')';
-  var allOut = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(s0, s1) + ')';
-  var saveIn = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน",' + R(s0, s1) + ')';
-  var saveW = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน",' + R(s0, s1) + ')';
-  var saveAll = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + R(s0, s1) + ')';
+  var allOut = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย"' + NP + ',' + R(s0, s1) + ')';
+  var saveIn = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน"' + NP + ',' + R(s0, s1) + ')';
+  var saveW = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน"' + NP + ',' + R(s0, s1) + ')';
+  var saveAll = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '"' + NP + ',' + R(s0, s1) + ')';
+  var fromSave = 'SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + K + ',"fw:*",' + R(s0, s1) + ')';
   sh.getRange('B4:C7').setValues([['รายรับ', ''], ['รายจ่าย', ''], ['เงินเก็บ', ''], ['คงเหลือ', '']]);
   sh.getRange('C4').setFormula('=' + inF);
   sh.getRange('C5').setFormula('=' + allOut + '-' + saveAll);
@@ -450,6 +452,7 @@ function buildDashboard_() {
   sh.getRange('B4:C4').setBackground('#d9ead3'); sh.getRange('B5:C5').setBackground('#f4cccc');
   sh.getRange('B6:C6').setBackground('#c9daf8'); sh.getRange('B7:C7').setBackground('#fff2cc').setFontWeight('bold');
   sh.getRange('C4:C7').setNumberFormat('฿#,##0.00');
+  sh.getRange('B10').setFormula('=IF(' + fromSave + '>0,"จ่ายจากเงินเก็บ "&TEXT(' + fromSave + ',"฿#,##0.00")&" (แยกไว้ ไม่นับในรายจ่าย)","")').setFontColor('#7b5cd6');
   sh.getRange('B8').setFormula('=IF(C4>0,"ออม "&TEXT(C6/C4,"0%")&" · ใช้จ่าย "&TEXT(C5/C4,"0%"),"")').setFontColor('#666666');
 
   /* expense categories with budget */
@@ -458,7 +461,7 @@ function buildDashboard_() {
   outCats.forEach(function (c, i) {
     var r = 4 + i;
     sh.getRange(r, 5).setValue(c);
-    sh.getRange(r, 6).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',E' + r + ',' + R(s0, s1) + ')');
+    sh.getRange(r, 6).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',E' + r + NP + ',' + R(s0, s1) + ')');
     sh.getRange(r, 8).setFormula('=IF(G' + r + '="","",IF(F' + r + '>G' + r + ',"เกินงบ "&TEXT(F' + r + '-G' + r + ',"#,##0"),"เหลือ "&TEXT(G' + r + '-F' + r + ',"#,##0")))');
   });
   var last = 3 + outCats.length;
@@ -488,8 +491,8 @@ function buildDashboard_() {
     sh.getRange(r, 12).setFormula(periodStart_('$B' + r)).setNumberFormat('dd/mm/yyyy');
     sh.getRange(r, 13).setFormula(periodEnd_('$B' + r)).setNumberFormat('dd/mm/yyyy');
     sh.getRange(r, 3).setFormula('=SUMIFS(' + A + ',' + T + ',"รายรับ",' + R(m0, m1) + ')');
-    sh.getRange(r, 4).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + R(m0, m1) + ')');
-    sh.getRange(r, 5).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน",' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน",' + R(m0, m1) + ')');
+    sh.getRange(r, 4).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย"' + NP + ',' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '"' + NP + ',' + R(m0, m1) + ')');
+    sh.getRange(r, 5).setFormula('=SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"<>ถอน"' + NP + ',' + R(m0, m1) + ')-SUMIFS(' + A + ',' + T + ',"รายจ่าย",' + C + ',"' + SAVE + '",' + W + ',"ถอน"' + NP + ',' + R(m0, m1) + ')');
   }
   sh.getRange(mr + 1, 3, 12, 3).setNumberFormat('#,##0');
   sh.hideColumns(12, 2);
